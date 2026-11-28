@@ -10,6 +10,7 @@
 
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -41,17 +42,35 @@ std::string sarg(const char* k, const char* def) {
 
 volatile double g_sink;
 
-void spin_for(long ms) {
-  const auto end = Clock::now() + std::chrono::milliseconds(ms);
+// CPU and spawn default to wall time. Fidelity tests can request scheduled CPU time.
+std::chrono::nanoseconds thread_cpu_time() {
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) {
+    std::perror("clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+    std::abort();
+  }
+  return std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec);
+}
+
+template <typename Now>
+void spin_until_elapsed(long ms, Now now) {
+  const auto end = now() + std::chrono::milliseconds(ms);
   double x = 1.0;
-  while (Clock::now() < end)
+  while (now() < end)
     for (int i = 0; i < 10000; ++i) x = x * 1.0000001 + 1e-9;
-  g_sink = x;
+  thread_local volatile double sink;
+  sink = x;
+}
+
+void spin_for(long ms, bool cpu_clock) {
+  if (cpu_clock) spin_until_elapsed(ms, thread_cpu_time);
+  else spin_until_elapsed(ms, Clock::now);
 }
 
 int cpu() {
   std::vector<std::thread> t;
-  for (long i = 0; i < arg("threads", 1); ++i) t.emplace_back(spin_for, arg("ms", 500));
+  const bool cpu_clock = sarg("clock", "wall") == "cpu";
+  for (long i = 0; i < arg("threads", 1); ++i) t.emplace_back(spin_for, arg("ms", 500), cpu_clock);
   for (auto& x : t) x.join();
   return 0;
 }
@@ -97,10 +116,11 @@ int alloc() {
 
 int spawn() {
   std::vector<pid_t> kids;
+  const bool cpu_clock = sarg("clock", "wall") == "cpu";
   for (long i = 0; i < arg("children", 4); ++i) {
     const pid_t p = fork();
     if (p == 0) {
-      spin_for(arg("ms", 200));
+      spin_for(arg("ms", 200), cpu_clock);
       _exit(0);
     }
     kids.push_back(p);
