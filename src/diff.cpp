@@ -1,0 +1,206 @@
+// diff: compare two runs metric by metric; classify by each metric's Direction,
+// report trade-offs, regressions and any observation-state changes explicitly.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <set>
+
+#include "metrics.hpp"
+#include "ops.hpp"
+
+namespace wz {
+namespace {
+
+struct Key {
+  std::string kind, key, metric;
+  auto operator<=>(const Key&) const = default;
+};
+
+// Below these magnitudes a single-run change is noise (use --repeat to resolve finer differences).
+double floor_for(const MetricDef& d) {
+  if (d.unit == "bytes") return 64 * 1024.0;
+  if (d.unit == "s") return 5e-3;
+  if (d.unit == "count" && d.source == "rusage") return 10;  // scheduler/fault counts jitter; kernel counts do not
+  return 0;
+}
+
+std::string short_cmd(const json& cmd) {
+  std::string s;
+  for (const auto& a : cmd) {
+    std::string arg = a.get<std::string>();
+    if (s.empty()) arg = arg.substr(arg.rfind('/') + 1);  // basename of argv[0]
+    s += (s.empty() ? "" : " ") + arg;
+  }
+  return s.size() > 60 ? s.substr(0, 57) + "..." : s;
+}
+
+json context_diff(const Db& db, int64_t a, int64_t b) {
+  auto load = [&](int64_t id) {
+    Stmt s = db.prepare("SELECT command, env, conditions FROM runs WHERE id=?1");
+    s.bind(1, id);
+    s.step();
+    auto p = [](const std::string& t) {
+      auto j = json::parse(t, nullptr, false);
+      return j.is_discarded() ? json::object() : j;
+    };
+    return std::array<json, 3>{p(s.text(0)), p(s.text(1)), p(s.text(2))};
+  };
+  const auto ra = load(a), rb = load(b);
+  json out = json::array();
+  if (ra[0] != rb[0]) out.push_back("command differs");
+  for (const char* k : {"host", "os", "cpu", "gpus", "nvidia_driver", "wz_version", "virt"})
+    if (ra[1].value(k, json()) != rb[1].value(k, json())) out.push_back(std::string("env.") + k + " differs");
+  for (const char* k : {"interval_ms", "repeat", "collectors"})
+    if (ra[2].value(k, json()) != rb[2].value(k, json())) out.push_back(std::string("conditions.") + k + " differs");
+  return out;
+}
+
+}  // namespace
+
+json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
+  const int64_t ra = resolve_run(db, args.a), rb = resolve_run(db, args.b);
+  const auto rows_a = load_metrics(db, ra), rows_b = load_metrics(db, rb);
+  auto wanted = [&](const MetricRow& r) {
+    return args.node.empty() ? (r.node_kind == "run" || r.node_kind == "device") : r.node_kind == args.node;
+  };
+  std::map<Key, const MetricRow*> A, B;
+  for (const auto& r : rows_a)
+    if (wanted(r)) A[{r.node_kind, r.node_key, r.metric}] = &r;
+  for (const auto& r : rows_b)
+    if (wanted(r)) B[{r.node_kind, r.node_key, r.metric}] = &r;
+  std::set<Key> keys;
+  for (auto& [k, v] : A) keys.insert(k);
+  for (auto& [k, v] : B) keys.insert(k);
+
+  json changes = json::array(), unknown = json::array(), missing = json::array();
+  int better = 0, worse = 0, unchanged = 0;
+  for (const Key& k : keys) {
+    const MetricDef* d = find_metric(k.metric);
+    if (!d) continue;
+    auto ia = A.find(k), ib = B.find(k);
+    const MetricRow* a = ia == A.end() ? nullptr : ia->second;
+    const MetricRow* b = ib == B.end() ? nullptr : ib->second;
+    const std::string node = k.kind == "run" ? "run" : k.key;
+    const std::string node_name = a ? a->node_name : b->node_name;
+    if (!a || !b) {
+      if (!args.node.empty() && (a ? a->value : b->value)) {
+        missing.push_back({{"metric", k.metric}, {"node", node}, {"node_name", node_name},
+                           {"only_in", a ? "a" : "b"}, {"value", opt_json(a ? a->value : b->value)}, {"unit", d->unit}});
+      }
+      continue;
+    }
+    if (a->status != "ok" || b->status != "ok") {
+      if (a->status != b->status && a->status != "not_collected" && b->status != "not_collected")
+        unknown.push_back({{"metric", k.metric}, {"node", node}, {"a", a->status}, {"b", b->status},
+                           {"reason", a->status != "ok" ? a->reason : b->reason}});
+      continue;
+    }
+    const double va = *a->value, vb = *b->value, delta = vb - va;
+    const std::optional<double> rel = va != 0 ? std::optional(delta / std::fabs(va)) : std::nullopt;
+    const double sigma = std::sqrt(std::pow(a->error.value_or(0), 2) + std::pow(b->error.value_or(0), 2));
+    const bool floor_ok = std::max(std::fabs(va), std::fabs(vb)) >= floor_for(*d);
+    const bool significant = floor_ok && std::fabs(delta) > 2 * sigma &&
+                             (rel ? std::fabs(*rel) >= args.threshold : delta != 0);
+    if (!significant && !args.all) {
+      ++unchanged;
+      continue;
+    }
+    std::string cls = "unchanged";
+    if (significant) {
+      // System-wide metrics are not attributable to the target: reported, never part of the verdict.
+      if (d->dir == Direction::None || d->type == Type::Info || d->scope == "system") cls = "changed";
+      else cls = ((delta < 0) == (d->dir == Direction::Lower)) ? "better" : "worse";
+    }
+    if (cls == "better") ++better;
+    if (cls == "worse") ++worse;
+    if (cls == "unchanged") ++unchanged;
+    json c = {{"metric", k.metric}, {"node", node}, {"unit", d->unit}, {"a", va}, {"b", vb}, {"delta", delta},
+              {"rel", opt_json(rel)}, {"class", cls}};
+    if (node != "run") c["node_name"] = node_name;
+    if (sigma > 0) c["sigma"] = sigma;
+    changes.push_back(c);
+  }
+  auto rank = [](const json& c) {
+    const std::string cls = c["class"];
+    return cls == "worse" ? 0 : cls == "better" ? 1 : cls == "changed" ? 2 : 3;
+  };
+  std::stable_sort(changes.begin(), changes.end(), [&](const json& x, const json& y) {
+    if (rank(x) != rank(y)) return rank(x) < rank(y);
+    auto mag = [](const json& c) { return c["rel"].is_null() ? 1e300 : std::fabs(c["rel"].get<double>()); };
+    return mag(x) > mag(y);
+  });
+  const auto limit = static_cast<std::size_t>(std::min(args.node.empty() ? budget.max_rows : args.top, budget.max_rows));
+  const std::size_t total = changes.size();
+  if (changes.size() > limit) changes.erase(changes.begin() + static_cast<std::ptrdiff_t>(limit), changes.end());
+  std::string verdict = better && worse ? "trade-off" : worse ? "regression" : better ? "improvement" : "no significant change";
+  return {{"view", "diff"},          {"a", run_header(db, ra)}, {"b", run_header(db, rb)},
+          {"node_kind", args.node},  {"threshold", args.threshold}, {"changes", changes},
+          {"changes_total", total},  {"better", better},        {"worse", worse},
+          {"unchanged", unchanged},  {"unknown", unknown},      {"missing", missing},
+          {"verdict", verdict},      {"context", context_diff(db, ra, rb)}};
+}
+
+std::string render_diff(const json& j) {
+  auto cmd = [](const json& h) { return short_cmd(h["command"]); };
+  auto label = [](const json& c) {  // device "gpu:0" -> "gpu0"; other nodes by name
+    if (!c.contains("node_name")) return std::string();
+    std::string n = c["node"].get<std::string>();
+    if (n.rfind("gpu:", 0) == 0) n.erase(3, 1);
+    else n = c["node_name"].get<std::string>();
+    return n + ": ";
+  };
+  auto run_name = [&](const json& h) {
+    return std::to_string(h["id"].get<int64_t>()) + (h["label"].is_null() ? "" : "[" + h["label"].get<std::string>() + "]");
+  };
+  std::string s = "diff " + run_name(j["a"]) + " -> " + run_name(j["b"]);
+  if (j["a"]["command"] != j["b"]["command"]) s += "  `" + cmd(j["a"]) + "` -> `" + cmd(j["b"]) + "`";
+  s += "\n";
+  for (const auto& c : j["changes"]) {
+    std::string cls = c["class"].get<std::string>();
+    cls.resize(8, ' ');
+    const std::string unit = c["unit"];
+    s += cls + label(c) + c["metric"].get<std::string>() +
+         " " + fmt_value(c["a"].get<double>(), unit) + " -> " + fmt_value(c["b"].get<double>(), unit);
+    char b[48];
+    if (c["rel"].is_null()) std::snprintf(b, sizeof b, " (from 0)");
+    else std::snprintf(b, sizeof b, " (%+.3g%%)", c["rel"].get<double>() * 100);
+    s += b;
+    if (c.contains("sigma")) s += " ±" + fmt_value(c["sigma"].get<double>(), unit);
+    s += "\n";
+  }
+  if (j["changes_total"].get<std::size_t>() > j["changes"].size())
+    s += "... " + std::to_string(j["changes_total"].get<std::size_t>() - j["changes"].size()) + " more changes\n";
+  for (const auto& m : j["missing"])
+    s += std::string(m["only_in"] == "a" ? "gone    " : "new     ") + m["node_name"].get<std::string>() + ": " +
+         m["metric"].get<std::string>() + " " + fmt_value(m["value"].get<double>(), m["unit"].get<std::string>()) + "\n";
+  char t[32];
+  std::snprintf(t, sizeof t, "%.3g", j["threshold"].get<double>() * 100);
+  s += "verdict: " + j["verdict"].get<std::string>() + " (" + std::to_string(j["better"].get<int>()) + " better, " +
+       std::to_string(j["worse"].get<int>()) + " worse; " + std::to_string(j["unchanged"].get<int>()) +
+       " unchanged within ±" + t + "% or noise)\n";
+  // Observation-state changes, grouped by (a, b, reason); many ids collapse to per-group counts.
+  std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> states;
+  for (const auto& u : j["unknown"])
+    states[{u["a"].get<std::string>(), u["b"].get<std::string>(), u["reason"].get<std::string>()}].push_back(u["metric"]);
+  for (const auto& [k, ids] : states) {
+    std::string list;
+    if (ids.size() > 3) {
+      std::map<std::string, int> per;
+      for (const auto& id : ids) ++per[std::string(group_of(id))];
+      for (const auto& [g, n] : per) list += (list.empty() ? "" : " ") + g + "(" + std::to_string(n) + ")";
+    } else {
+      for (const auto& id : ids) list += (list.empty() ? "" : ",") + id;
+    }
+    s += "? " + list + " " + std::get<0>(k) + " -> " + std::get<1>(k) + ": " + std::get<2>(k) + "\n";
+  }
+  if (!j["context"].empty()) {
+    std::string c;
+    for (const auto& x : j["context"]) c += (c.empty() ? "" : "; ") + x.get<std::string>();
+    s += "context: " + c + "\n";
+  }
+  return s;
+}
+
+}  // namespace wz

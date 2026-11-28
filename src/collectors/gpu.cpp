@@ -1,0 +1,257 @@
+// GPU: device memory, utilisation, power, clocks and throttling via NVML.
+
+#include <dlfcn.h>
+
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <set>
+
+#include "collector.hpp"
+#include "nvml.hpp"
+
+namespace wz {
+
+Nvml& Nvml::get() {
+  static Nvml instance = [] {
+    Nvml v;
+    void* h = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!h) {
+      const char* e = dlerror();
+      v.error = std::string("NVML not available (") + (e ? e : "libnvidia-ml.so.1") + ")";
+      return v;
+    }
+    auto sym = [&](std::initializer_list<const char*> names) -> void* {
+      for (const char* s : names)
+        if (void* p = dlsym(h, s)) return p;
+      return nullptr;
+    };
+    auto init = reinterpret_cast<int (*)()>(sym({"nvmlInit_v2", "nvmlInit"}));
+    auto count = reinterpret_cast<int (*)(unsigned*)>(sym({"nvmlDeviceGetCount_v2", "nvmlDeviceGetCount"}));
+    auto handle =
+        reinterpret_cast<int (*)(unsigned, Dev*)>(sym({"nvmlDeviceGetHandleByIndex_v2", "nvmlDeviceGetHandleByIndex"}));
+    auto driver = reinterpret_cast<int (*)(char*, unsigned)>(sym({"nvmlSystemGetDriverVersion"}));
+    v.err_str = reinterpret_cast<const char* (*)(int)>(sym({"nvmlErrorString"}));
+    v.name = reinterpret_cast<int (*)(Dev, char*, unsigned)>(sym({"nvmlDeviceGetName"}));
+    v.uuid = reinterpret_cast<int (*)(Dev, char*, unsigned)>(sym({"nvmlDeviceGetUUID"}));
+    v.memory = reinterpret_cast<int (*)(Dev, NvmlMemory*)>(sym({"nvmlDeviceGetMemoryInfo"}));
+    v.util = reinterpret_cast<int (*)(Dev, NvmlUtil*)>(sym({"nvmlDeviceGetUtilizationRates"}));
+    v.power = reinterpret_cast<int (*)(Dev, unsigned*)>(sym({"nvmlDeviceGetPowerUsage"}));
+    v.power_limit = reinterpret_cast<int (*)(Dev, unsigned*)>(sym({"nvmlDeviceGetEnforcedPowerLimit"}));
+    v.temperature = reinterpret_cast<int (*)(Dev, int, unsigned*)>(sym({"nvmlDeviceGetTemperature"}));
+    v.clock = reinterpret_cast<int (*)(Dev, int, unsigned*)>(sym({"nvmlDeviceGetClockInfo"}));
+    v.energy = reinterpret_cast<int (*)(Dev, unsigned long long*)>(sym({"nvmlDeviceGetTotalEnergyConsumption"}));
+    v.throttle = reinterpret_cast<int (*)(Dev, unsigned long long*)>(
+        sym({"nvmlDeviceGetCurrentClocksEventReasons", "nvmlDeviceGetCurrentClocksThrottleReasons"}));
+    v.procs = reinterpret_cast<int (*)(Dev, unsigned*, NvmlProc*)>(
+        sym({"nvmlDeviceGetComputeRunningProcesses_v3", "nvmlDeviceGetComputeRunningProcesses_v2"}));
+    if (!init || !count || !handle || !v.memory) {
+      v.error = "NVML library lacks required symbols";
+      return v;
+    }
+    if (int rc = init(); rc != kNvmlSuccess) {
+      v.error = "nvmlInit failed: " + v.err(rc);
+      return v;
+    }
+    unsigned n = 0;
+    if (int rc = count(&n); rc != kNvmlSuccess) {
+      v.error = "nvmlDeviceGetCount failed: " + v.err(rc);
+      return v;
+    }
+    for (unsigned i = 0; i < n; ++i) {
+      Dev d = nullptr;
+      if (handle(i, &d) == kNvmlSuccess) v.devs.push_back(d);
+    }
+    if (driver) {
+      char buf[96] = {};
+      if (driver(buf, sizeof buf) == kNvmlSuccess) v.driver = buf;
+    }
+    v.ok = !v.devs.empty();
+    if (!v.ok) v.error = "no NVIDIA GPU visible to NVML";
+    return v;
+  }();
+  return instance;
+}
+
+std::string Nvml::err(int rc) const {
+  if (err_str) return err_str(rc);
+  return "NVML error " + std::to_string(rc);
+}
+
+namespace {
+
+constexpr std::string_view kOwn[] = {
+    "gpu.memory.used.sampled_max", "gpu.memory.used.baseline", "gpu.memory.used.delta_max",
+    "gpu.memory.process.sampled_max", "gpu.memory.total",       "gpu.util.sampled_mean",
+    "gpu.util.sampled_max",           "gpu.mem_util.sampled_mean", "gpu.power.sampled_mean",
+    "gpu.power.limit",                "gpu.temp.sampled_max",   "gpu.clock.sm.sampled_mean",
+    "gpu.throttle.ratio"};
+
+struct Acc {
+  double sum = 0, max = -INFINITY;
+  int64_t n = 0;
+  int err = 0;  // last NVML error when a read failed
+  void add(double v) {
+    sum += v;
+    max = std::max(max, v);
+    ++n;
+  }
+};
+
+constexpr unsigned long long kNotThrottled = 0x1 /*idle*/ | 0x2 /*app clocks*/ | 0x100 /*display clocks*/;
+
+class GpuCollector final : public Collector {
+ public:
+  std::string_view name() const override { return "gpu"; }
+  std::span<const std::string_view> metrics() const override { return kOwn; }
+
+  void describe(nlohmann::json& env) override {
+    Nvml& nv = Nvml::get();
+    if (!nv.ok) return;
+    env["nvidia_driver"] = nv.driver;
+    auto& list = env["gpus"] = nlohmann::json::array();
+    for (auto* d : nv.devs) {
+      char buf[96] = {};
+      if (nv.name && nv.name(d, buf, sizeof buf) == kNvmlSuccess) list.push_back(buf);
+    }
+  }
+
+  void start(const Context&) override {
+    Nvml& nv = Nvml::get();
+    if (!nv.ok) return;
+    devs_.resize(nv.devs.size());
+    for (std::size_t i = 0; i < nv.devs.size(); ++i) {
+      NvmlMemory m{};
+      if (nv.memory(nv.devs[i], &m) == kNvmlSuccess) {
+        devs_[i].base = static_cast<double>(m.used);
+        devs_[i].total = static_cast<double>(m.total);
+      }
+      unsigned mw = 0;
+      if (nv.power_limit && nv.power_limit(nv.devs[i], &mw) == kNvmlSuccess) devs_[i].limit = mw / 1000.0;
+    }
+  }
+
+  void sample(const Context& ctx, int64_t t) override {
+    Nvml& nv = Nvml::get();
+    if (!nv.ok || ctx.final) return;
+    std::set<unsigned> pids;
+    for (const Proc& p : ctx.tree) pids.insert(static_cast<unsigned>(p.pid));
+    double proc_bytes = 0;
+    for (std::size_t i = 0; i < nv.devs.size(); ++i) {
+      auto* d = nv.devs[i];
+      Dev& s = devs_[i];
+      const NodeRef node = device_node(static_cast<unsigned>(i));
+      NvmlMemory m{};
+      if (int rc = nv.memory(d, &m); rc == kNvmlSuccess) {
+        s.used.add(static_cast<double>(m.used));
+        series_.push_back({node, "gpu.memory.used", t, static_cast<double>(m.used)});
+      } else s.used.err = rc;
+      NvmlUtil u{};
+      if (int rc = nv.util ? nv.util(d, &u) : kNvmlNotSupported; rc == kNvmlSuccess) {
+        s.util.add(u.gpu);
+        s.mem_util.add(u.memory);
+        series_.push_back({node, "gpu.util", t, static_cast<double>(u.gpu)});
+      } else s.util.err = s.mem_util.err = rc;
+      unsigned v = 0;
+      if (int rc = nv.power ? nv.power(d, &v) : kNvmlNotSupported; rc == kNvmlSuccess) s.power.add(v / 1000.0);
+      else s.power.err = rc;
+      if (int rc = nv.temperature ? nv.temperature(d, 0, &v) : kNvmlNotSupported; rc == kNvmlSuccess) s.temp.add(v);
+      else s.temp.err = rc;
+      if (int rc = nv.clock ? nv.clock(d, 1 /*SM*/, &v) : kNvmlNotSupported; rc == kNvmlSuccess) s.clock.add(v);
+      else s.clock.err = rc;
+      unsigned long long reasons = 0;
+      if (int rc = nv.throttle ? nv.throttle(d, &reasons) : kNvmlNotSupported; rc == kNvmlSuccess)
+        s.throttle.add((reasons & ~kNotThrottled) ? 1.0 : 0.0);
+      else s.throttle.err = rc;
+      if (!nv.procs) {
+        proc_err_ = kNvmlNotSupported;
+        continue;
+      }
+      NvmlProc buf[128];
+      unsigned n = 128;
+      if (int rc = nv.procs(d, &n, buf); rc == kNvmlSuccess) {
+        proc_listed_ = true;
+        for (unsigned k = 0; k < n; ++k) {
+          if (!pids.count(buf[k].pid)) continue;
+          if (buf[k].used == ULLONG_MAX) {
+            proc_err_ = kNvmlNotSupported;  // NVML_VALUE_NOT_AVAILABLE (e.g. WDDM)
+            continue;
+          }
+          proc_matched_ = true;
+          proc_bytes += static_cast<double>(buf[k].used);
+        }
+      } else proc_err_ = rc;
+    }
+    if (proc_matched_) proc_max_ = std::max(proc_max_, proc_bytes);
+  }
+
+  void finish(const Context&, Output& out) override {
+    Nvml& nv = Nvml::get();
+    if (!nv.ok) {
+      for (auto m : kOwn) out.missing(std::string(m), Status::Unsupported, nv.error);
+      return;
+    }
+    for (std::size_t i = 0; i < devs_.size(); ++i) {
+      const Dev& s = devs_[i];
+      const NodeRef node = device_node(static_cast<unsigned>(i));
+      char buf[96] = {}, id[96] = {};
+      if (nv.name) nv.name(nv.devs[i], buf, sizeof buf);
+      if (nv.uuid) nv.uuid(nv.devs[i], id, sizeof id);
+      out.node(node, std::string("gpu") + std::to_string(i) + " " + buf,
+               nlohmann::json{{"index", i}, {"name", buf}, {"uuid", id}}.dump());
+      auto emit = [&](const char* metric, const Acc& a, bool mean, double scale = 1.0) {
+        if (a.n > 0) out.put(metric, (mean ? a.sum / static_cast<double>(a.n) : a.max) * scale, node, a.n);
+        else out.missing(metric, status_of(a.err), a.err ? nv.err(a.err) : "no sample: target ended within the first interval", node);
+      };
+      emit("gpu.memory.used.sampled_max", s.used, false);
+      if (s.base) out.put("gpu.memory.used.baseline", *s.base, node);
+      else out.missing("gpu.memory.used.baseline", Status::Unknown, "baseline read failed", node);
+      if (s.base && s.used.n > 0) out.put("gpu.memory.used.delta_max", std::max(0.0, s.used.max - *s.base), node, s.used.n);
+      else out.missing("gpu.memory.used.delta_max", Status::Unknown, "needs baseline and samples", node);
+      if (s.total) out.put("gpu.memory.total", *s.total, node);
+      else out.missing("gpu.memory.total", Status::Unknown, "memory info read failed", node);
+      emit("gpu.util.sampled_mean", s.util, true);
+      emit("gpu.util.sampled_max", s.util, false);
+      emit("gpu.mem_util.sampled_mean", s.mem_util, true);
+      emit("gpu.power.sampled_mean", s.power, true);
+      if (s.limit) out.put("gpu.power.limit", *s.limit, node);
+      else out.missing("gpu.power.limit", Status::Unsupported, "power limit not reported", node);
+      emit("gpu.temp.sampled_max", s.temp, false);
+      emit("gpu.clock.sm.sampled_mean", s.clock, true);
+      emit("gpu.throttle.ratio", s.throttle, true);
+    }
+    for (const auto& e : series_) out.sample(e.name, e.t, e.v, e.node);
+    if (proc_matched_) out.put("gpu.memory.process.sampled_max", proc_max_);
+    else if (proc_err_) out.missing("gpu.memory.process.sampled_max", status_of(proc_err_), "per-process GPU memory: " + nv.err(proc_err_));
+    else
+      out.missing("gpu.memory.process.sampled_max", Status::Unknown,
+                  proc_listed_ ? "no target process in NVML process list (no GPU use, or PID namespace differs)"
+                               : "no sample: target ended within the first interval");
+  }
+
+ private:
+  static Status status_of(int rc) {
+    return rc == kNvmlNotSupported ? Status::Unsupported : rc == kNvmlNoPermission ? Status::Denied : rc ? Status::Error : Status::Unknown;
+  }
+  struct Dev {
+    Acc used, util, mem_util, power, temp, clock, throttle;
+    std::optional<double> base, total, limit;
+  };
+  struct Point {
+    NodeRef node;
+    std::string name;
+    int64_t t;
+    double v;
+  };
+  std::vector<Dev> devs_;
+  std::vector<Point> series_;
+  double proc_max_ = 0;
+  bool proc_matched_ = false, proc_listed_ = false;
+  int proc_err_ = 0;
+};
+
+}  // namespace
+
+CollectorPtr make_gpu_collector() { return std::make_unique<GpuCollector>(); }
+
+}  // namespace wz

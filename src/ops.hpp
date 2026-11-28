@@ -1,0 +1,79 @@
+#pragma once
+// The three core operations. CLI and MCP both call exactly these.
+
+#include <atomic>
+#include <cstdint>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "budget.hpp"
+#include "db.hpp"
+
+namespace wz {
+
+using json = nlohmann::json;
+
+extern std::atomic<bool> g_interrupted;  // set by SIGINT/SIGTERM handlers
+
+template <class T>
+json opt_json(const std::optional<T>& v) {
+  return v ? json(*v) : json(nullptr);
+}
+
+struct CollectArgs {
+  std::vector<std::string> command;
+  std::string cwd, label;
+  double timeout_s = 0;              // per repetition, 0 = budget default
+  int interval_ms = 100;
+  int repeat = 1;
+  std::vector<std::string> deep;     // deep collectors to enable ("all" = every one)
+  std::vector<std::string> only;     // restrict shallow collectors (empty = all)
+};
+
+struct QueryArgs {
+  std::string run;                   // selector; empty = list runs
+  std::string metric;                // id prefix
+  std::string node;                  // node kind
+  std::string sort;                  // metric used to rank nodes
+  int top = 10;
+  std::string trace;                 // metric id
+  std::string events;                // event/series name
+  std::string sql;                   // read-only SQL
+  std::optional<std::string> defs;   // registry listing by prefix
+  bool output = false;               // captured stdout/stderr tails
+  int limit = 10;                    // runs listing
+};
+
+struct DiffArgs {
+  std::string a, b;
+  double threshold = 0.05;           // relative change considered significant
+  std::string node;                  // compare nodes of this kind instead of run/device metrics
+  int top = 10;
+  bool all = false;                  // include unchanged metrics
+};
+
+json collect(Db& db, const CollectArgs& args, const Budget& budget);
+json query(const Db& db, const QueryArgs& args, const Budget& budget);
+json query_defs(const std::string& prefix);
+json diff(const Db& db, const DiffArgs& args, const Budget& budget);
+
+std::string render_collect(const json& j);
+std::string render_query(const json& j);
+std::string render_diff(const json& j);
+
+// Shared formatting / loading helpers.
+std::string fmt_value(double v, std::string_view unit);
+std::string fmt_num(double v);
+
+struct MetricRow {
+  std::string metric, node_kind, node_key, node_name;
+  std::optional<double> value, error;
+  std::string status, reason;
+  int64_t samples = 0;
+};
+std::vector<MetricRow> load_metrics(const Db& db, int64_t run, std::string_view prefix = {});
+json run_header(const Db& db, int64_t run);
+
+}  // namespace wz

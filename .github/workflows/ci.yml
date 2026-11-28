@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: gcc, preset: ci, cc: gcc, cxx: g++ }
+          - { name: clang, preset: ci, cc: clang, cxx: clang++ }
+          - { name: asan-ubsan, preset: asan, cc: gcc, cxx: g++ }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
+      - name: Allow user-space perf events (as on most developer machines)
+        run: sudo sysctl -w kernel.perf_event_paranoid=2 || true
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test (unit, MCP stdio, fidelity validation)
+        run: ctest --preset ${{ matrix.preset }}
+      - name: Package smoke test
+        if: matrix.name == 'gcc'
+        run: |
+          pkg="$(bash scripts/package.sh build/ci 0.0.0-ci linux-x86_64 dist)"
+          tar -xzf "$pkg" -C dist
+          root=dist/weizheng-0.0.0-ci-linux-x86_64
+          "$root/bin/wz" --version
+          test -f "$root/lib/wz/libwz_alloc.so"
+          "$root/bin/wz" collect --db dist/smoke.db --deep=alloc -- true
+
+  cuda-probe:
+    # No GPU on hosted runners: compile-check the CUPTI probe against CUPTI from PyPI wheels.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja and CUPTI headers
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build
+          python3 -m pip download --no-deps -d wheels nvidia-cuda-cupti-cu12==12.0.146 \
+            nvidia-cuda-runtime-cu12==12.0.107 nvidia-cuda-nvcc-cu12==12.0.76
+          for w in wheels/*.whl; do unzip -q -o "$w" -d cuda; done
+      - name: Build probe
+        run: |
+          c=$PWD/cuda/nvidia
+          cmake -S src/probes -B build/probes -G Ninja -DWZ_CUPTI_ROOT=$c/cuda_cupti \
+            "-DWZ_CUDA_ROOT=$c/cuda_runtime;$c/cuda_nvcc"
+          cmake --build build/probes
+          test -f build/probes/libwz_cuda.so
+
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck install.sh scripts/*.sh tests/*.sh validation/*.sh validation/agent/*.sh

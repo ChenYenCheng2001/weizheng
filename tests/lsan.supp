@@ -1,0 +1,3 @@
+# One-time allocations inside NVIDIA driver libraries (dlopen'ed, never unloaded).
+leak:libnvidia-ml.so
+leak:libcuda.so

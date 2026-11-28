@@ -1,0 +1,239 @@
+// Unit and in-process integration tests for the core. Plain CHECKs, one binary, CTest runs it.
+
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "collectors/collector.hpp"
+#include "metrics.hpp"
+#include "ops.hpp"
+
+using namespace wz;
+namespace fs = std::filesystem;
+
+namespace wz {
+json mcp_tool_list();
+json mcp_call_tool(std::unique_ptr<Db>& db, const std::string& db_path, const json& params);
+}  // namespace wz
+
+static int g_failed = 0;
+#define CHECK(cond)                                                                 \
+  do {                                                                              \
+    if (!(cond)) {                                                                  \
+      std::fprintf(stderr, "  %s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
+      ++g_failed;                                                                   \
+    }                                                                               \
+  } while (0)
+
+static std::string temp_db() {
+  static int n = 0;
+  const fs::path dir = fs::temp_directory_path() / ("wz-test-" + std::to_string(getpid()));
+  fs::create_directories(dir);
+  return (dir / ("t" + std::to_string(++n) + ".db")).string();
+}
+
+static int64_t scalar(const Db& db, const std::string& sql) {
+  Stmt s = db.prepare(sql);
+  return s.step() ? s.i64(0) : -1;
+}
+
+// ---- tests ----
+static void registry_ownership() {
+  std::map<std::string, int> owners;
+  for (auto& c : make_collectors())
+    for (auto m : c->metrics()) {
+      ++owners[std::string(m)];
+      CHECK(find_metric(m) != nullptr);
+    }
+  owners["time.wall"]++;  // measured by collect itself
+  for (const auto& m : kMetrics) {
+    if (owners[std::string(m.id)] != 1) std::fprintf(stderr, "  owner count %d for %s\n", owners[std::string(m.id)], std::string(m.id).c_str());
+    CHECK(owners[std::string(m.id)] == 1);
+  }
+}
+
+static void db_migration_and_defs() {
+  const std::string p = temp_db();
+  {
+    Db db(p);
+    CHECK(db.schema_version() == 1);
+    CHECK(scalar(db, "SELECT count(*) FROM metric_defs") == static_cast<int64_t>(kMetricCount));
+  }
+  { Db again(p); CHECK(again.schema_version() == 1); }  // idempotent
+  {
+    Db db(p);
+    db.exec("UPDATE metric_defs SET unit='x' WHERE id='time.wall'");
+  }
+  bool threw = false;
+  try {
+    Db tampered(p);
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  CHECK(threw);  // a definition change without a version bump is refused
+}
+
+static int64_t synthetic_run(Db& db, const char* label, std::vector<std::tuple<const char*, double, const char*>> m) {
+  db.exec(std::string("INSERT INTO runs(label,command,cwd,status,started_at_ns,mono_start_ns,clock_offset_ns,clock_error_ns,wz_version) "
+                      "VALUES('") + label + "','[\"x\"]','/','ok',0,0,0,0,'t')");
+  const int64_t run = db.last_id();
+  db.exec("INSERT INTO nodes(run_id,kind,key,name) VALUES(" + std::to_string(run) + ",'run','run','run')");
+  const int64_t node = db.last_id();
+  for (auto& [id, v, st] : m) {
+    Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status) VALUES(?1,?2,?3,1,?4,?5)");
+    s.bind(1, run).bind(2, node).bind(3, id).bind(5, st);
+    if (std::string(st) == "ok") s.bind(4, v);
+    else s.bind(4, std::nullopt);
+    s.run();
+  }
+  return run;
+}
+
+static void selectors_and_diff() {
+  Db db(temp_db());
+  const int64_t a = synthetic_run(db, "base", {{"time.wall", 2.0, "ok"}, {"memory.rss.peak", 100e6, "ok"},
+                                               {"gpu.util.sampled_mean", 50, "ok"}, {"io.read.bytes", 1000, "ok"}});
+  const int64_t b = synthetic_run(db, "cand", {{"time.wall", 1.0, "ok"}, {"memory.rss.peak", 200e6, "ok"},
+                                               {"gpu.util.sampled_mean", 0, "unsupported"}, {"io.read.bytes", 1010, "ok"}});
+  CHECK(resolve_run(db, "last") == b);
+  CHECK(resolve_run(db, "last~1") == a);
+  CHECK(resolve_run(db, "base") == a);
+  CHECK(resolve_run(db, std::to_string(a)) == a);
+  bool threw = false;
+  try {
+    resolve_run(db, "nope");
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  CHECK(threw);
+
+  DiffArgs d;
+  d.a = "base";
+  d.b = "cand";
+  const json j = diff(db, d, Budget::cli());
+  CHECK(j["verdict"] == "trade-off");
+  CHECK(j["better"] == 1 && j["worse"] == 1);
+  CHECK(j["unchanged"] == 1);  // io.read.bytes +1% is below threshold (and the 64 KiB floor)
+  CHECK(j["unknown"].size() == 1 && j["unknown"][0]["metric"] == "gpu.util.sampled_mean");
+  const std::string text = render_diff(j);
+  CHECK(text.find("verdict: trade-off") != std::string::npos);
+
+  // Regression: only a worse direction; improvement: only better; noise below threshold: none.
+  synthetic_run(db, "slow", {{"time.wall", 2.6, "ok"}, {"memory.rss.peak", 100e6, "ok"}});
+  synthetic_run(db, "fast", {{"time.wall", 1.5, "ok"}, {"memory.rss.peak", 101e6, "ok"}});
+  d.b = "slow";
+  CHECK(diff(db, d, Budget::cli())["verdict"] == "regression");
+  d.b = "fast";
+  CHECK(diff(db, d, Budget::cli())["verdict"] == "improvement");
+  d.a = "fast";
+  d.b = "fast";
+  CHECK(diff(db, d, Budget::cli())["verdict"] == "no significant change");
+}
+
+static void formatting_and_budget() {
+  CHECK(fmt_value(1536, "bytes") == "1.5 KiB");
+  CHECK(fmt_value(0.0123, "s") == "12.3 ms");
+  CHECK(fmt_value(12345, "count") == "12.3k");
+  CHECK(fmt_value(42, "percent") == "42%");
+  std::vector<std::string> notes;
+  CHECK(clamp_noted(5000, 1, 600, "timeout_s", notes) == 600 && notes.size() == 1);
+  std::string big;
+  for (int i = 0; i < 1000; ++i) big += "line " + std::to_string(i) + "\n";
+  const std::string cut = fit_output(big, 500);
+  CHECK(cut.size() < 700 && cut.find("truncated") != std::string::npos);
+}
+
+static json run_collect(Db& db, std::vector<std::string> cmd, double timeout = 0, Budget b = Budget::cli()) {
+  CollectArgs c;
+  c.command = std::move(cmd);
+  c.timeout_s = timeout;
+  return collect(db, c, b);
+}
+
+static void collect_explicit_unknowns() {
+  Db db(temp_db());
+  const json j = run_collect(db, {"/bin/sh", "-c", "exit 3"});
+  CHECK(j["status"] == "failed");
+  CHECK(j["exit_code"] == 3);
+  const int64_t run = j["run"];
+  // Every registered metric ends with a row: a value or an explicit reason.
+  CHECK(scalar(db, "SELECT count(DISTINCT metric_id) FROM metrics WHERE run_id=" + std::to_string(run)) ==
+        static_cast<int64_t>(kMetricCount));
+  CHECK(scalar(db, "SELECT count(*) FROM metrics WHERE run_id=" + std::to_string(run) +
+                       " AND status<>'ok' AND reason=''") == 0);
+  CHECK(scalar(db, "SELECT count(*) FROM metrics WHERE run_id=" + std::to_string(run) +
+                       " AND metric_id='time.wall' AND status='ok' AND value>0") == 1);
+}
+
+static void collect_errors_and_timeout() {
+  Db db(temp_db());
+  const json e = run_collect(db, {"/nonexistent/wz-binary"});
+  CHECK(e["status"] == "error");
+  CHECK(e["exit_code"] == 127);
+  CHECK(e.contains("error"));
+
+  const json t = run_collect(db, {"sleep", "5"}, 0.3);
+  CHECK(t["status"] == "timeout");
+  const json h = run_header(db, t["run"]);
+  CHECK(h["wall_s"].get<double>() < 3.0);
+}
+
+static void mcp_budget_and_privileges() {
+  const std::string p = temp_db();
+  std::unique_ptr<Db> db;
+  CHECK(mcp_tool_list().size() == 3);
+  // Targets started over MCP cannot gain privileges (kernel no_new_privs) and get capped budgets.
+  json call = {{"name", "collect"},
+               {"arguments", {{"command", {"/bin/sh", "-c", "grep NoNewPrivs /proc/self/status"}}, {"timeout_s", 99999}}}};
+  json r = mcp_call_tool(db, p, call);
+  CHECK(r["isError"] == false);
+  const std::string text = r["content"][0]["text"];
+  CHECK(text.find("timeout_s clamped") != std::string::npos);
+  if (!db) return;
+  QueryArgs q;
+  q.run = "last";
+  q.output = true;
+  const json out = query(*db, q, Budget::mcp());
+  CHECK(out["stdout"].get<std::string>().find("NoNewPrivs:\t1") != std::string::npos);
+
+  json bad = {{"name", "collect"}, {"arguments", {{"command", "not-an-array"}}}};
+  CHECK(mcp_call_tool(db, p, bad)["isError"] == true);
+  json sql = {{"name", "query"}, {"arguments", {{"sql", "DELETE FROM runs"}}}};
+  CHECK(mcp_call_tool(db, p, sql)["isError"] == true);
+  json attach = {{"name", "query"}, {"arguments", {{"sql", "ATTACH '/etc/passwd' AS x"}}}};
+  CHECK(mcp_call_tool(db, p, attach)["isError"] == true);
+  json ok = {{"name", "query"}, {"arguments", {{"sql", "SELECT count(*) AS n FROM runs"}}}};
+  CHECK(mcp_call_tool(db, p, ok)["isError"] == false);
+}
+
+int main() {
+  const std::pair<const char*, std::function<void()>> tests[] = {
+      {"registry_ownership", registry_ownership},
+      {"db_migration_and_defs", db_migration_and_defs},
+      {"selectors_and_diff", selectors_and_diff},
+      {"formatting_and_budget", formatting_and_budget},
+      {"collect_explicit_unknowns", collect_explicit_unknowns},
+      {"collect_errors_and_timeout", collect_errors_and_timeout},
+      {"mcp_budget_and_privileges", mcp_budget_and_privileges},
+  };
+  for (const auto& [name, fn] : tests) {
+    const int before = g_failed;
+    try {
+      fn();
+    } catch (const std::exception& e) {
+      std::fprintf(stderr, "  exception: %s\n", e.what());
+      ++g_failed;
+    }
+    std::printf("%s %s\n", g_failed == before ? "PASS" : "FAIL", name);
+  }
+  std::error_code ec;
+  fs::remove_all(fs::temp_directory_path() / ("wz-test-" + std::to_string(getpid())), ec);
+  return g_failed ? 1 : 0;
+}

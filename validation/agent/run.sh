@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# P4 controlled experiment: the same coding agent (Claude Code, headless) solves the same task
+# with and without wz. Records tokens, tool calls, turns, wall time, cost and success.
+# Costs real API usage; run deliberately. (Windows host + WSL: see run_wsl.sh.)
+#   validation/agent/run.sh <task: matmul|hotspot> <arm: wz|baseline> <trials> <wz-binary> [results.csv] [model]
+set -euo pipefail
+task=$1 arm=$2 trials=$3 wz=$(realpath "$4") csv=${5:-results.csv} model=${6:-sonnet}
+here=$(cd "$(dirname "$0")" && pwd)
+command -v claude >/dev/null || { echo "claude CLI (Claude Code) not found"; exit 2; }
+[[ -f $csv ]] || echo "task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write,output_tokens,tool_calls,wz_calls,turns,cost_usd,duration_s" >"$csv"
+
+for trial in $(seq "$trials"); do
+  ws=$(mktemp -d "${TMPDIR:-/tmp}/wz-agent-$task-$arm.XXXXXX")
+  cp "$here/tasks/$task/"*.cpp "$ws/"
+  prompt=$(cat "$here/tasks/$task/prompt.md")
+  tools=(Bash Read Edit Write Glob Grep)
+  if [[ $arm == wz ]]; then
+    printf '{"mcpServers":{"wz":{"command":"%s","args":["mcp","--db","%s/.wz/wz.db"]}}}' "$wz" "$ws" >"$ws/.mcp.json"
+    tools+=(mcp__wz__collect mcp__wz__query mcp__wz__diff)
+    prompt+=$'\n\nAn MCP server `wz` (tools collect, query, diff) is available for measuring programs.'
+  else
+    echo '{"mcpServers":{}}' >"$ws/.mcp.json"
+  fi
+  start=$(date +%s)
+  (cd "$ws" && env -u CLAUDECODE claude -p "$prompt" --model "$model" --output-format stream-json --verbose \
+    --max-turns 50 --permission-mode acceptEdits --strict-mcp-config --mcp-config "$ws/.mcp.json" \
+    --allowedTools "${tools[@]}" --disallowedTools WebFetch WebSearch Task \
+    >"$ws/.transcript.jsonl" 2>"$ws/.stderr") || true
+  dur=$(($(date +%s) - start))
+  verdict=$(bash "$here/check.sh" "$task" "$ws" "$wz" || true)
+  read -r pass speedup rss _ <<<"$verdict"
+  usage=$(python3 "$here/transcript.py" "$ws/.transcript.jsonl")
+  echo "$task,$arm,$trial,$pass,$speedup,$rss,$usage,$dur" >>"$csv"
+  echo "$task/$arm #$trial: $verdict | $usage | ${dur}s | $ws"
+done
