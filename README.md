@@ -1,90 +1,71 @@
 # weizheng (`wz`)
 
-**A mirror for coding agents.** A lightweight, native, traceable performance observer that lets an
-agent keep optimizing a program with the fewest tool calls and the least context.
+[English](#english) · [繁體中文](#繁體中文)
 
-```
-CLI / MCP
-    ├── collect → Native Collectors → SQLite
-    ├── query   → SQLite
-    └── diff    → SQLite
-```
+## English
 
-Three operations, no analysis engine: wz observes and keeps the facts; the agent reasons.
+**Measure what changed after a code change.** `wz` runs a workload and reports elapsed time, CPU time, peak memory, and other available metrics. Use it to check whether a faster version also uses more memory, or whether a small change is hard to distinguish from run-to-run variation. Saved runs can be compared by label from a terminal or an AI agent.
 
-## Install
+### Install
 
-Linux x86_64/arm64 (Windows: use WSL2).
+Run in Linux or Ubuntu on WSL2. You need CMake 3.24+, Ninja, and a C++20 compiler.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/install.sh | bash   # -> ~/.local/bin/wz
+git clone https://github.com/ChenYenCheng2001/weizheng.git
+cd weizheng
+cmake --preset ci
+cmake --build --preset ci
+cmake --install build/ci --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+wz --version
 ```
 
-From source (CMake ≥ 3.24, Ninja, GCC ≥ 11 or Clang ≥ 15; everything else is vendored):
+### Measure and compare
+
+Run both commands from the same project directory. Replace `./app` and its arguments with your workload. Build the original version, collect the baseline, then build the changed version and collect the candidate under the same conditions.
 
 ```bash
-cmake --preset ci && cmake --build --preset ci && ctest --preset ci
-cmake --install build/ci --prefix ~/.local
+wz collect --label baseline --repeat 3 -- ./app --input sample.json
+# Build the changed version before collecting the candidate.
+wz collect --label candidate --repeat 3 -- ./app --input sample.json
+wz diff baseline candidate
 ```
 
-The CUDA probe is built when CUPTI is found (CUDA toolkit, or `-DWZ_CUPTI_ROOT=... -DWZ_CUDA_ROOT=...`).
+Read the changes alongside the verdict. For example, a candidate that takes less time but uses more peak memory can show a `trade-off`. To check how elapsed time was measured, run `wz query candidate --trace time.wall`.
 
-## Use
+### Use with an AI agent
+
+Give an agent with terminal access the exact workload and ask it to run `wz` in Linux or WSL. For example:
+
+> Measure `./app --input sample.json` three times with `wz` and report elapsed time, peak memory, and any missing measurements.
+
+For MCP, configure your client to launch `wz mcp` over stdio. If the client runs on Windows, launch it through `wsl.exe -d Ubuntu -- /home/YOUR_USER/.local/bin/wz mcp` and use Linux paths for the workload and working directory.
+
+## 繁體中文
+
+**改完程式後，用同一個工作負載確認差異。** `wz` 會執行指定指令並回報經過時間、CPU 時間、記憶體峰值和其他可取得的指標。你可以檢查「跑得更快的版本是否也更耗記憶體」，或「這點差距是否可能只是每次執行的波動」。量測會依標籤儲存，方便從終端機或 AI agent 比較。
+
+### 安裝
+
+請在 Linux 或 WSL2 的 Ubuntu 執行。需要 CMake 3.24 以上、Ninja 和支援 C++20 的編譯器。執行上方的安裝指令，最後用 `wz --version` 確認。
+
+### 量測與比較
+
+在同一個專案目錄，把 `./app --input sample.json` 換成你的工作負載。先建置原版並收集 baseline，再建置改版，用相同條件收集 candidate。
 
 ```bash
-wz collect --label naive -- ./mm 1024        # observe; prints the summary directly
-wz collect --label blocked -- ./mm 1024
-wz diff naive blocked                         # better/worse per metric, verdict, unknowns
-wz collect --deep=alloc -- ./mm 1024          # go deeper only where it matters (heap; cuda for GPU)
-wz query last --node function --top 5
-wz query last --trace memory.rss.peak         # definition, source, fidelity, error, time base
-wz query --sql "SELECT metric_id, value FROM metrics WHERE run_id = 3 AND status = 'ok'"
+wz collect --label baseline --repeat 3 -- ./app --input sample.json
+# 建置改版後，再量測 candidate。
+wz collect --label candidate --repeat 3 -- ./app --input sample.json
+wz diff baseline candidate
 ```
 
-A summary is one line per resource plus a `hot` line (top functions); the most severe resource is expanded; unknowns are explicit
-(real output, WSL2 + RTX 3060 Ti, `wz collect --deep=cuda -- wz-bench gpu mb=256 iters=100`):
+結果會列出各項指標的變化。例如候選版更快，但記憶體峰值增加，可能會顯示 `trade-off`。想查經過時間如何量得，可執行 `wz query candidate --trace time.wall`。
 
-```
-run 1 ok exit=0 1.51 s [gpu] `wz-bench gpu mb=256 iters=100 hold_ms=600`
-time         wall 1.51 s · cpu 674 ms
-cpu 6%       cores.mean 0.445 cores (2.78% of 16 cores)
-memory 5%    rss.peak 401 MiB (5.07% of 7.72 GiB) · page_faults 97.6k
-gpu 25%      gpu0: memory.used.sampled_max 1.97 GiB (24.6% of 8 GiB) · util.sampled_mean 17.9% · power.sampled_mean 43.8 W (21.9% of 200 W)
-cuda 13%     kernel.time 191 ms (12.6% of 1.51 s) · memcpy.time 54 ms (3.57% of 1.51 s) · gpu.active.ratio 0.162
-io           read.bytes 20.5 MiB · write.bytes 12 KiB
-network      rx.bytes 0 B · tx.bytes 0 B
-energy       gpu0: gpu 91.8 J
-os           processes.observed 1 · threads.sampled_max 5 · context_switches.voluntary 901 · context_switches.involuntary 4
-instruction  count 2.01G · cycles 1.45G · ipc 1.39
-> gpu expanded (most severe: 25% memory.used.sampled_max): gpu0: memory.used.baseline 1.33 GiB · memory.used.delta_max 655 MiB (7.99% of 8 GiB) · util.sampled_max 83% · mem_util.sampled_mean 20% · temp.sampled_max 46 C · clock.sm.sampled_mean 1170 MHz · throttle.ratio 0.2
-? energy.cpu.package unsupported: no RAPL powercap interface
-? gpu.memory.process.sampled_max unsupported: per-process GPU memory: Not Supported
-off: alloc,profile (deeper: --deep=alloc,profile)
-```
+### 交給 AI agent
 
-### MCP
+把量測指令交給有終端機權限的 agent，請它在 Linux 或 WSL 執行 `wz`。例如：
 
-```json
-{ "mcpServers": { "wz": { "command": "wz", "args": ["mcp"] } } }
-```
+> 用 `wz` 量測 `./app --input sample.json` 三次，回報經過時間、記憶體峰值，以及未取得的指標。
 
-Tools `collect`, `query`, `diff` call the same core as the CLI under a hard budget (timeouts, output
-size, rows); targets started over MCP cannot gain privileges (`PR_SET_NO_NEW_PRIVS`).
-
-## What is observed
-
-| Group | Source | Examples |
-|---|---|---|
-| time, cpu, os | `wait4` rusage, procfs | wall, user/system CPU, cores used, context switches, processes/threads |
-| memory | rusage, procfs, heap probe (deep `alloc`) | peak RSS, sampled RSS/swap, page faults, allocations, leaks, size buckets |
-| gpu | NVML (`dlopen`) | device memory (baseline/peak/delta), utilisation, power, clocks, throttling |
-| cuda | CUPTI injection (deep `cuda`) | kernel time/count per kernel, memcpy bytes/time, GPU active ratio, timeline |
-| io, network | procfs | storage bytes, syscalls; network is system-wide |
-| energy | powercap RAPL, NVML | package and GPU joules |
-| instruction | `perf_event_open` | instructions, cycles, IPC, branch/cache misses; hot functions (1 kHz sampling, ELF symbols) |
-
-`wz query --defs` lists every metric with unit, fidelity, source, better-direction and limitations.
-Missing hardware, drivers or permissions never break a run; they show up as `? ... unsupported/denied`.
-
-
-License: Apache-2.0
+使用 MCP 時，在 client 設定以 stdio 啟動 `wz mcp`。若 client 在 Windows 上，改用 `wsl.exe -d Ubuntu -- /home/YOUR_USER/.local/bin/wz mcp`，並以 Linux 路徑指定工作目錄和量測對象。
