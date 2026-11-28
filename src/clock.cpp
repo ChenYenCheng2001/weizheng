@@ -1,8 +1,22 @@
 #include "clock.hpp"
 
+#ifdef _WIN32
+#include <chrono>
+#else
 #include <time.h>
+#endif
 
 namespace wz {
+#ifdef _WIN32
+int64_t mono_ns() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+int64_t real_ns() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+}
+#else
 namespace {
 int64_t now(clockid_t id) {
   timespec ts{};
@@ -13,6 +27,7 @@ int64_t now(clockid_t id) {
 
 int64_t mono_ns() { return now(CLOCK_MONOTONIC); }
 int64_t real_ns() { return now(CLOCK_REALTIME); }
+#endif
 
 ClockCalibration calibrate_clock() {
   ClockCalibration best{};

@@ -47,6 +47,19 @@ jobs:
           test -f "$root/lib/wz/libwz_alloc.so"
           "$root/bin/wz" collect --db dist/smoke.db --deep=alloc -- true
 
+  native:
+    name: native ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - run: cmake --build build/native --config Release --parallel 2
+      - run: ctest --test-dir build/native -C Release --output-on-failure
+
   cuda-probe:
     # No GPU on hosted runners: compile-check the CUPTI probe against CUPTI from PyPI wheels.
     runs-on: ubuntu-24.04

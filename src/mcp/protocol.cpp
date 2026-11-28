@@ -20,9 +20,8 @@ constexpr const char* kVersions[] = {"2025-06-18", "2025-03-26", "2024-11-05"};
 
 constexpr const char* kInstructions =
     "weizheng observes real program behaviour natively and keeps every run in SQLite, so you never need to "
-    "hold reports in context. Loop: collect (returns all resources shallowly, the most severe one expanded) -> "
-    "edit code -> collect with a label -> diff (verdict: improvement/regression/trade-off). Go deeper only where "
-    "it matters: the summary already names the hottest functions; collect deep=[alloc|cuda] for heap or CUDA kernels, then query node=function|kernel|alloc_bucket. "
+    "hold reports in context. Measure a workload with collect. Compare labeled baseline and candidate runs with diff. "
+    "When profiling is available, use hot functions and targeted heap or CUDA measurements for more detail. "
     "Lines starting with '?' are explicit unknowns (unsupported/denied/unknown), never zeros. "
     "query trace=<metric> shows definition, source, fidelity, error and time base.";
 
@@ -67,7 +66,9 @@ json handle(const json& req, std::unique_ptr<Db>& db, const std::string& db_path
 }  // namespace
 
 int serve_mcp(const std::string& db_path) {
+#ifdef SIGPIPE
   signal(SIGPIPE, SIG_IGN);
+#endif
   std::unique_ptr<Db> db;  // opened on first tool call
   std::string line;
   while (std::getline(std::cin, line)) {
