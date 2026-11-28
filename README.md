@@ -1,28 +1,36 @@
 # weizheng (`wz`)
 
+**A mirror for coding agents.**
+
+weizheng (`wz`) is a lightweight, native performance observer designed for AI-assisted software optimization.
+
+It unifies CPU, GPU, memory, I/O, energy, and instruction-level observations into a single queryable database, reducing the need for agents to invoke and interpret multiple profiling tools.
+
+Measure. Query. Optimize. Compare. Repeat.
+
+No LLM. No analysis engine. Just traceable performance facts.
+
 [English](#english) · [繁體中文](#繁體中文)
 
 ## English
 
-**Measure what changed after a code change.** `wz` runs a workload and reports elapsed time, CPU time, peak memory, and other available metrics. Use it to check whether a faster version also uses more memory, or whether a small change is hard to distinguish from run-to-run variation. Saved runs can be compared by label from a terminal or an AI agent.
-
 ### Install
 
-Run in Linux or Ubuntu on WSL2. You need CMake 3.24+, Ninja, and a C++20 compiler.
+Download the archive for your OS and architecture from [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) when available. Extract it, add its `bin` directory to your `PATH`, and run `wz --version`. On Windows, you can also run `.\bin\wz.exe --version` from the extracted folder.
+
+To build from source, use CMake 3.24+ and a C++20 compiler:
 
 ```bash
 git clone https://github.com/ChenYenCheng2001/weizheng.git
 cd weizheng
-cmake --preset ci
-cmake --build --preset ci
-cmake --install build/ci --prefix "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"
-wz --version
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DWZ_BUILD_TESTS=OFF
+cmake --build build/native --config Release
+cmake --install build/native --config Release --prefix ./wz-install
 ```
 
 ### Measure and compare
 
-Run both commands from the same project directory. Replace `./app` and its arguments with your workload. Build the original version, collect the baseline, then build the changed version and collect the candidate under the same conditions.
+Try `wz collect -- whoami` to verify your setup. Then run both commands from the same project directory. Replace `./app` (`.\app.exe` on Windows) and its arguments with your workload. Build the original version, collect the baseline, then build the changed version and collect the candidate under the same conditions.
 
 ```bash
 wz collect --label baseline --repeat 3 -- ./app --input sample.json
@@ -35,11 +43,11 @@ Read the changes alongside the verdict. For example, a candidate that takes less
 
 ### Use with an AI agent
 
-Give an agent with terminal access the exact workload and ask it to run `wz` in Linux or WSL. For example:
+Give an agent with terminal access the exact workload and ask it to run `wz` on the same platform as the program. For example:
 
 > Measure `./app --input sample.json` three times with `wz` and report elapsed time, peak memory, and any missing measurements.
 
-For MCP, configure your client to launch `wz mcp` over stdio. If the client runs on Windows, launch it through `wsl.exe -d Ubuntu -- /home/YOUR_USER/.local/bin/wz mcp` and use Linux paths for the workload and working directory.
+For MCP, configure your client to launch `wz mcp` over stdio. On Windows, point it at `wz.exe` to measure Windows programs. Use the Linux build inside WSL for Linux workloads. Available metrics depend on the platform, and the output explains missing observations.
 
 ## 繁體中文
 
@@ -47,11 +55,11 @@ For MCP, configure your client to launch `wz mcp` over stdio. If the client runs
 
 ### 安裝
 
-請在 Linux 或 WSL2 的 Ubuntu 執行。需要 CMake 3.24 以上、Ninja 和支援 C++20 的編譯器。執行上方的安裝指令，最後用 `wz --version` 確認。
+有發版套件時，從 [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) 下載對應作業系統和 CPU 架構的檔案。解壓後把 `bin` 目錄加到 `PATH`，用 `wz --version` 確認。在 Windows 也可以從解壓目錄執行 `.\bin\wz.exe --version`。要從原始碼建置，請用上方指令。
 
 ### 量測與比較
 
-在同一個專案目錄，把 `./app --input sample.json` 換成你的工作負載。先建置原版並收集 baseline，再建置改版，用相同條件收集 candidate。
+先用 `wz collect -- whoami` 確認能量測。在同一個專案目錄，把 `./app --input sample.json` 換成你的工作負載。Windows 可使用 `.\app.exe`。先建置原版並收集 baseline，再建置改版，用相同條件收集 candidate。
 
 ```bash
 wz collect --label baseline --repeat 3 -- ./app --input sample.json
@@ -64,8 +72,8 @@ wz diff baseline candidate
 
 ### 交給 AI agent
 
-把量測指令交給有終端機權限的 agent，請它在 Linux 或 WSL 執行 `wz`。例如：
+把量測指令交給有終端機權限的 agent，請它在目標程式所在的平台執行 `wz`。例如：
 
 > 用 `wz` 量測 `./app --input sample.json` 三次，回報經過時間、記憶體峰值，以及未取得的指標。
 
-使用 MCP 時，在 client 設定以 stdio 啟動 `wz mcp`。若 client 在 Windows 上，改用 `wsl.exe -d Ubuntu -- /home/YOUR_USER/.local/bin/wz mcp`，並以 Linux 路徑指定工作目錄和量測對象。
+使用 MCP 時，在 client 設定以 stdio 啟動 `wz mcp`。量測 Windows 程式時，請啟動原生 `wz.exe`。在 WSL 量測 Linux 程式時，請使用 Linux 版。可用的指標依平台而異，結果會說明未取得的指標。

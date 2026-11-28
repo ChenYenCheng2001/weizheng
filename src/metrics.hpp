@@ -41,12 +41,14 @@ using enum Fidelity;
 // clang-format off
 inline constexpr MetricDef kMetrics[] = {
   // ---- time ----
-  {"time.wall", "time", "s", "clock", "run", Counter, Sum, Lower, Exact, 1, {},
-   "exec to exit, monotonic clock"},
-  {"time.cpu", "time", "s", "rusage", "run", Counter, Sum, Lower, Exact, 1, {},
-   "user+system; includes only descendants reaped by the target"},
-  {"time.cpu.user", "time.cpu", "s", "rusage", "run", Counter, Sum, Lower, Exact},
-  {"time.cpu.system", "time.cpu", "s", "rusage", "run", Counter, Sum, Lower, Exact},
+  {"time.wall", "time", "s", "clock", "run", Counter, Sum, Lower, Exact, 2, {},
+   "monotonic time from target launch or resume to observed exit"},
+  {"time.cpu", "time", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 2, {},
+   "user+system; Windows target process only and accounting can be coarse for short runs; Linux/macOS include descendants reaped by the target"},
+  {"time.cpu.user", "time.cpu", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 2, {},
+   "same process scope as time.cpu"},
+  {"time.cpu.system", "time.cpu", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 2, {},
+   "same process scope as time.cpu"},
 
   // ---- cpu ----
   {"cpu.cores.mean", "cpu", "cores", "derived", "run", Ratio, Mean, None, Derived, 1, "os.cpu.logical",
@@ -55,8 +57,8 @@ inline constexpr MetricDef kMetrics[] = {
    "os.cpu.logical", "per-interval deltas over live processes; bursts shorter than the interval are averaged"},
 
   // ---- memory ----
-  {"memory.rss.peak", "memory", "bytes", "rusage", "run", Gauge, Max, Lower, Exact, 1, "memory.system.total",
-   "largest single process (ru_maxrss), not the sum over processes"},
+  {"memory.rss.peak", "memory", "bytes", "native process accounting", "run", Gauge, Max, Lower, Exact, 2, "memory.system.total",
+   "single-process RSS/working set; Windows uses the target only and can miss a peak before exit"},
   {"memory.rss.sampled_max", "memory.rss.peak", "bytes", "procfs", "run", Gauge, Max, Lower, Sampled, 1,
    "memory.system.total", "sum over live processes; peaks shorter than the interval may be missed"},
   {"memory.rss.sampled_mean", "memory.rss.peak", "bytes", "procfs", "run", Gauge, Mean, Lower, Sampled},

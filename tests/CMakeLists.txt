@@ -1,3 +1,11 @@
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME native_smoke COMMAND Python3::Interpreter
+           ${CMAKE_CURRENT_SOURCE_DIR}/native_smoke.py $<TARGET_FILE:wz>)
+  set_tests_properties(native_smoke PROPERTIES TIMEOUT 60)
+  return()
+endif()
+
 add_executable(wz_tests test_core.cpp)
 target_link_libraries(wz_tests PRIVATE wz_core wz_warnings)
 add_test(NAME core COMMAND wz_tests)

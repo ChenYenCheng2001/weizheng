@@ -43,8 +43,47 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  native:
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-x86_64, os: windows-2025, extension: zip }
+          - { target: macos-arm64, os: macos-15, extension: tar.gz }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - run: cmake --build build/native --config Release --parallel 2
+      - run: ctest --test-dir build/native -C Release --output-on-failure
+      - name: Verify packaged executable and archive it
+        shell: bash
+        env:
+          WZ_TARGET: ${{ matrix.target }}
+          WZ_EXTENSION: ${{ matrix.extension }}
+        run: |
+          set -euo pipefail
+          name="weizheng-${GITHUB_REF_NAME#v}-$WZ_TARGET"
+          cmake --install build/native --config Release --prefix "dist/$name"
+          cp LICENSE README.md "dist/$name/"
+          exe="dist/$name/bin/wz"
+          if [[ "$RUNNER_OS" == Windows ]]; then exe+=".exe"; fi
+          [[ "$("$exe" --version)" == "wz ${GITHUB_REF_NAME#v} "* ]]
+          cd dist
+          if [[ "$WZ_EXTENSION" == zip ]]; then
+            cmake -E tar cf "$name.zip" --format=zip "$name"
+          else
+            cmake -E tar czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/weizheng-*.${{ matrix.extension }}
+          if-no-files-found: error
+
   publish:
-    needs: build
+    needs: [build, native]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -57,7 +96,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum ./*.tar.gz | sed 's| \./| |' > SHA256SUMS && cat SHA256SUMS
+        run: sha256sum weizheng-* > SHA256SUMS && cat SHA256SUMS
 
       - name: Create GitHub Release
         env:

@@ -1,24 +1,32 @@
 // collect: run the target under the native collectors, then persist one run.
 
+#ifdef __linux__
 #include <dirent.h>
 #include <signal.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <map>
+#include <random>
 #include <set>
 #include <stdexcept>
 
 #include "clock.hpp"
-#include "collectors/collector.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
+#include "types.hpp"
+#ifdef __linux__
+#include "collectors/collector.hpp"
 #include "target.hpp"
-
 extern char** environ;
+#else
+#include "native_run.hpp"
+#endif
 
 namespace wz {
 
@@ -26,6 +34,7 @@ std::atomic<bool> g_interrupted{false};
 
 namespace fs = std::filesystem;
 
+#ifdef __linux__
 std::vector<CollectorPtr> make_collectors() {
   std::vector<CollectorPtr> v;
   v.push_back(make_cpu_collector());
@@ -41,9 +50,11 @@ std::vector<CollectorPtr> make_collectors() {
   v.push_back(make_cuda_collector());
   return v;
 }
+#endif
 
 namespace {
 
+#ifdef __linux__
 std::string probe_lib_dir() {
   if (const char* p = std::getenv("WZ_PROBE_PATH"); p && *p) return p;
   std::error_code ec;
@@ -132,6 +143,7 @@ std::string make_temp_dir() {
   if (!mkdtemp(tmpl.data())) throw std::runtime_error("mkdtemp failed");
   return tmpl;
 }
+#endif
 
 std::string sanitize_utf8(std::string_view s) {
   std::string out;
@@ -152,16 +164,16 @@ std::string sanitize_utf8(std::string_view s) {
   return out;
 }
 
-std::string tail_of(const std::string& path, std::size_t max) {
-  auto s = read_file(path);
-  if (!s || s->empty()) return {};
-  std::string_view v(*s);
-  std::string prefix;
-  if (v.size() > max) {
-    v = v.substr(v.size() - max);
-    prefix = "...";
-  }
-  return prefix + sanitize_utf8(v);
+std::string tail_of(const fs::path& path, std::size_t max) {
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  const auto size = in.tellg();
+  if (size <= 0) return {};
+  const auto kept = std::min(static_cast<std::streamoff>(size), static_cast<std::streamoff>(max));
+  in.seekg(-kept, std::ios::end);
+  std::string tail(static_cast<std::size_t>(kept), '\0');
+  in.read(tail.data(), static_cast<std::streamsize>(kept));
+  tail.resize(static_cast<std::size_t>(in.gcount()));
+  return (size > kept ? "..." : "") + sanitize_utf8(tail);
 }
 
 // ---- one repetition ----
@@ -173,12 +185,19 @@ struct Rep {
   std::string stdout_tail, stderr_tail, error;
 };
 
-bool is_on(const Collector& c, const CollectArgs& a) {
+bool is_on(std::string_view name, bool deep, const CollectArgs& a) {
   auto has = [](const std::vector<std::string>& v, std::string_view n) {
     return std::find(v.begin(), v.end(), n) != v.end();
   };
-  if (c.deep()) return has(a.deep, c.name()) || has(a.deep, "all");
-  return a.only.empty() || has(a.only, c.name());
+  if (deep) return has(a.deep, name) || has(a.deep, "all");
+  return a.only.empty() || has(a.only, name);
+}
+
+#ifdef __linux__
+json collector_settings(const CollectArgs& a) {
+  json settings = json::object();
+  for (auto& c : make_collectors()) settings[std::string(c->name())] = is_on(c->name(), c->deep(), a);
+  return settings;
 }
 
 Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t interval_ns, json* env) {
@@ -186,7 +205,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   auto all = make_collectors();
   std::vector<Collector*> on;
   for (auto& c : all)
-    if (is_on(*c, a)) on.push_back(c.get());
+    if (is_on(c->name(), c->deep(), a)) on.push_back(c.get());
 
   Context ctx;
   ctx.interval_ns = interval_ns;
@@ -293,6 +312,97 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   rep.stderr_tail = tail_of(ctx.probe_dir + "/stderr", b.max_tail_bytes);
   return rep;
 }
+#else
+constexpr std::string_view native_os =
+#ifdef _WIN32
+    "Windows";
+#else
+    "macOS";
+#endif
+
+json collector_settings(const CollectArgs& a) {
+  json settings = json::object();
+  for (const std::string_view name : {"cpu", "memory", "gpu", "io", "network", "energy", "os",
+                                    "instruction", "profile", "alloc", "cuda"})
+    settings[std::string(name)] = is_on(name, name == "alloc" || name == "cuda", a);
+  return settings;
+}
+
+std::string_view metric_collector(std::string_view id) {
+  if (id.starts_with("time.cpu")) return "cpu";
+  if (id.starts_with("memory.alloc.")) return "alloc";
+  if (id.starts_with("instruction.profile.")) return "profile";
+  return id.substr(0, id.find('.'));
+}
+
+fs::path make_native_temp_dir() {
+  const auto temp = fs::temp_directory_path();
+  std::random_device random;
+  for (int attempt = 0; attempt < 32; ++attempt) {
+    const auto path = temp / ("wz-" + std::to_string(random()) + "-" + std::to_string(random()));
+    if (fs::create_directory(path)) return path;
+  }
+  throw std::runtime_error("cannot create temporary output directory");
+}
+
+Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t, json* env) {
+  Rep rep;
+  if (env) {
+    (*env)["os"] = native_os;
+    (*env)["cpu_time_scope"] =
+#ifdef _WIN32
+        "target process";
+#else
+        "target and descendants reaped by it";
+#endif
+    (*env)["peak_rss_scope"] = "single process";
+  }
+  struct Cleanup {
+    fs::path dir;
+    ~Cleanup() {
+      std::error_code ec;
+      fs::remove_all(dir, ec);
+    }
+  } temp{make_native_temp_dir()};
+  const auto stdout_path = temp.dir / "stdout";
+  const auto stderr_path = temp.dir / "stderr";
+  const NativeExit result = run_native(a, timeout_s, stdout_path, stderr_path);
+  rep.status = result.status;
+  rep.exit_code = result.exit_code;
+  rep.term_signal = result.signal;
+  rep.t0 = result.started_ns;
+  rep.wall_ns = result.wall_ns;
+  rep.error = result.error;
+  rep.stdout_tail = tail_of(stdout_path, b.max_tail_bytes);
+  rep.stderr_tail = tail_of(stderr_path, b.max_tail_bytes);
+  const auto settings = collector_settings(a);
+  const auto wall = static_cast<double>(rep.wall_ns) / 1e9;
+  const auto cpu = result.user_s && result.system_s
+                       ? std::optional<double>(*result.user_s + *result.system_s)
+                       : std::nullopt;
+  const std::map<std::string_view, std::optional<double>> observations{
+      {"time.wall", wall}, {"time.cpu", cpu}, {"time.cpu.user", result.user_s},
+      {"time.cpu.system", result.system_s}, {"memory.rss.peak", result.peak_rss_bytes},
+      {"cpu.cores.mean", cpu && wall > 0 ? std::optional<double>(*cpu / wall) : std::nullopt}};
+  for (const auto& definition : kMetrics) {
+    const std::string id(definition.id);
+    const auto collector = metric_collector(id);
+    const auto observed = observations.find(id);
+    if (rep.status == "error")
+      rep.out.missing(id, Status::Unknown, "target failed to start or complete measurement");
+    else if (id != "time.wall" && !settings.value(std::string(collector), true))
+      rep.out.missing(id, Status::NotCollected, collector == "alloc" || collector == "cuda"
+                          ? "deep collector off (--deep=" + std::string(collector) + ")" : "collector off (--only)");
+    else if (observed == observations.end())
+      rep.out.missing(id, Status::Unsupported, "collector unavailable on " + std::string(native_os));
+    else if (!observed->second)
+      rep.out.missing(id, Status::Unknown, "native process accounting did not return a value");
+    else
+      rep.out.put(id, *observed->second);
+  }
+  return rep;
+}
+#endif
 
 // ---- merge repetitions: mean and sample stddev per (node, metric) ----
 Output merge(std::vector<Rep>& reps) {
@@ -417,20 +527,22 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   if (in.command.empty()) throw std::runtime_error("collect: missing command");
   CollectArgs a = in;
   std::vector<std::string> notes;
+  const auto collectors = collector_settings(a);
   {
-    std::set<std::string> names{"all"};
-    for (auto& c : make_collectors()) names.insert(std::string(c->name()));
     for (const auto* list : {&a.deep, &a.only})
       for (const auto& n : *list)
-        if (!names.count(n)) throw std::runtime_error("unknown collector '" + n + "'");
+        if (n != "all" && !collectors.contains(n)) throw std::runtime_error("unknown collector '" + n + "'");
   }
   const double timeout = a.timeout_s > 0 ? clamp_noted(a.timeout_s, 0.001, b.max_seconds, "timeout_s", notes)
                                          : b.max_seconds;
   const int repeat = static_cast<int>(clamp_noted(a.repeat, 1, b.max_repeat, "repeat", notes));
   const int interval_ms = static_cast<int>(clamp_noted(a.interval_ms, b.min_interval_ms, 60'000, "interval_ms", notes));
   std::error_code ec;
-  a.cwd = fs::absolute(a.cwd.empty() ? fs::current_path() : fs::path(a.cwd), ec).string();
-  if (!fs::is_directory(a.cwd, ec)) throw std::runtime_error("collect: cwd is not a directory: " + a.cwd);
+  const auto cwd = fs::absolute(a.cwd.empty() ? fs::current_path()
+                                             : fs::path(std::u8string(a.cwd.begin(), a.cwd.end())), ec);
+  if (ec || !fs::is_directory(cwd, ec)) throw std::runtime_error("collect: cwd is not a directory: " + a.cwd);
+  const auto cwd_utf8 = cwd.u8string();
+  a.cwd.assign(cwd_utf8.begin(), cwd_utf8.end());
 
   const ClockCalibration cal = calibrate_clock();
   json env = json::object();
@@ -448,7 +560,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
 
   std::vector<Rep> reps;
   json rep_info = json::array();
-  for (int i = 0; i < repeat && !g_interrupted; ++i) {
+  for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
     reps.push_back(run_once(a, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
     const Rep& r = reps.back();
     rep_info.push_back({{"status", r.status}, {"exit_code", opt_json(r.exit_code)},
@@ -472,12 +584,13 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   Output out = merge(reps);
   const std::size_t dropped = cap_events(out.events, b.max_events);
 
-  json collectors = json::object();
-  for (auto& c : make_collectors()) collectors[std::string(c->name())] = is_on(*c, a);
   json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", repeat},
                {"collectors", collectors},   {"user_space_only", true},  {"repetitions", rep_info},
                {"events_from_repetition", reps.size()}, {"events_dropped", dropped},
                {"no_new_privs", b.no_new_privs},         {"notes", notes}};
+#ifndef __linux__
+  cond["no_new_privs"] = false;
+#endif
   if (!error.empty()) cond["error"] = error;
 
   {
