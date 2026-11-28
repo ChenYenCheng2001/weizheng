@@ -86,9 +86,5 @@ size, rows); targets started over MCP cannot gain privileges (`PR_SET_NO_NEW_PRI
 `wz query --defs` lists every metric with unit, fidelity, source, better-direction and limitations.
 Missing hardware, drivers or permissions never break a run; they show up as `? ... unsupported/denied`.
 
-## Docs
-
-[docs/SPEC.md](docs/SPEC.md) · [docs/BACKLOG.md](docs/BACKLOG.md) · [docs/adr/](docs/adr) ·
-[validation/RESULTS.md](validation/RESULTS.md) · [AGENTS.md](AGENTS.md) · [CLAUDE.md](CLAUDE.md) (architecture)
 
 License: Apache-2.0
