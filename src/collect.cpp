@@ -240,6 +240,65 @@ Digest digest_of(const fs::path& path) {
   return {static_cast<int64_t>(total), hex};
 }
 
+// CollectArgs::setup (e.g. a build) runs once before measuring, unobserved. A failure aborts the call
+// with the command's own output, so a compile error costs one call instead of a separate build step.
+json run_setup(const CollectArgs& a, double timeout_s, const Budget& b) {
+  std::random_device rd;
+  const fs::path dir = fs::temp_directory_path() / ("wz-setup-" + std::to_string(rd()) + std::to_string(rd()));
+  fs::create_directories(dir);
+  struct Rm {
+    fs::path p;
+    ~Rm() {
+      std::error_code ec;
+      fs::remove_all(p, ec);
+    }
+  } rm{dir};
+  const fs::path out = dir / "stdout", err = dir / "stderr";
+  const int64_t t0 = mono_ns();
+  std::optional<int> code;
+  std::string status = "ok", error;
+#ifdef __linux__
+  std::vector<std::string> envv;
+  for (char** e = environ; e && *e; ++e) envv.emplace_back(*e);
+  Target t(SpawnSpec{a.setup, a.cwd, envv, out.string(), err.string(), b.no_new_privs});
+  try {
+    t.release();
+  } catch (const std::exception& e) {
+    t.reap();
+    throw std::runtime_error(std::string("setup: ") + e.what());
+  }
+  const int64_t deadline = timeout_s > 0 ? t0 + static_cast<int64_t>(timeout_s * 1e9) : INT64_MAX;
+  while (!t.wait_exit(100'000'000)) {
+    if (g_interrupted || mono_ns() >= deadline) {
+      status = g_interrupted ? "interrupted" : "timeout";
+      t.signal_group(SIGKILL);
+      while (!t.wait_exit(1'000'000'000)) {}
+      break;
+    }
+  }
+  const ExitInfo ex = t.reap();
+  code = ex.exit_code;
+  if (status == "ok" && ex.term_signal) status = "killed by signal " + std::to_string(*ex.term_signal);
+#else
+  CollectArgs s = a;
+  s.command = a.setup;
+  const NativeExit ex = run_native(s, timeout_s, out, err);
+  code = ex.exit_code;
+  if (ex.status != "ok" && ex.status != "failed") status = ex.status;
+  error = ex.error;
+#endif
+  json info = {{"command", a.setup}, {"wall_s", static_cast<double>(mono_ns() - t0) / 1e9}, {"exit_code", opt_json(code)}};
+  if (status != "ok" || code.value_or(1) != 0) {
+    std::string cmd;
+    for (const auto& s : a.setup) cmd += (cmd.empty() ? "" : " ") + s;
+    const std::string o = tail_of(out, 600), e = tail_of(err, 1400);
+    throw std::runtime_error("setup `" + cmd + "` " + (status != "ok" ? status : "exited " + std::to_string(code.value_or(-1))) +
+                             (error.empty() ? "" : ": " + error) + " (nothing was measured)\n" + o +
+                             (o.empty() || o.back() == '\n' ? "" : "\n") + e);
+  }
+  return info;
+}
+
 #ifndef _WIN32
 // CPU seconds the kernel accounts per wall second for one busy thread. 1.0 on bare metal; VMs can
 // disagree (sched_clock vs clocksource: +10.4% measured on a WSL2 host), which inflates rusage
@@ -640,6 +699,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   // Resolve the comparison run before this run exists, so "last" means the previous run.
   const std::optional<int64_t> compare_id =
       a.compare.empty() ? std::nullopt : std::optional<int64_t>(resolve_run(db, a.compare));
+  const json setup_info = a.setup.empty() ? json() : run_setup(a, timeout, b);
 
   const ClockCalibration cal = calibrate_clock();
   json env = json::object();
@@ -698,6 +758,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   cond["no_new_privs"] = false;
 #endif
   if (!error.empty()) cond["error"] = error;
+  if (!setup_info.is_null()) cond["setup"] = setup_info;
 
   {
     Db::Tx tx(db);

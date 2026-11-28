@@ -250,6 +250,25 @@ static void output_digest_and_compare() {
   j = collect(db, c, Budget::cli());
   CHECK(j["diff"]["output"]["stdout"]["state"] == "differs");
   CHECK(j["diff"]["a"]["label"] == "again");
+
+  // setup: runs before measuring, unobserved; a failure returns its output and records no run.
+  const std::string built = (fs::temp_directory_path() / ("wz-built-" + std::to_string(getpid()))).string();
+  CollectArgs s;
+  s.setup = {"/bin/sh", "-c", "printf built > " + built};
+  s.command = {"cat", built};
+  json sj = collect(db, s, Budget::cli());
+  CHECK(sj["status"] == "ok" && render_collect(sj).find(": built") != std::string::npos);
+  std::filesystem::remove(built);
+  const int64_t runs_before = scalar(db, "SELECT count(*) FROM runs");
+  s.setup = {"/bin/sh", "-c", "echo 'mm.cpp:3: error: boom' >&2; exit 3"};
+  std::string msg;
+  try {
+    collect(db, s, Budget::cli());
+  } catch (const std::exception& e) {
+    msg = e.what();
+  }
+  CHECK(msg.find("exited 3") != std::string::npos && msg.find("error: boom") != std::string::npos);
+  CHECK(scalar(db, "SELECT count(*) FROM runs") == runs_before);
 }
 
 int main() {
