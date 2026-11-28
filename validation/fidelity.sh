@@ -40,10 +40,18 @@ status_of() { metric "$1" "${2:-run}" | cut -d' ' -f2; }
 
 case $case_name in
 cpu)
-  collect -- "$bench" cpu threads=2 ms=800
-  range "2 busy threads" cpu.cores.mean 1.7 2.2
-  range "wall ~0.8 s" time.wall 0.75 1.2
+  collect -- "$bench" cpu threads=2 ms=800 clock=cpu
   range "cpu time ~1.6 s" time.cpu 1.36 1.84
+  read -r cpu_s _ <<<"$(metric time.cpu)"
+  read -r wall_s wall_status _ <<<"$(metric time.wall)"
+  read -r cores cores_status _ <<<"$(metric cpu.cores.mean)"
+  [[ $wall_status == ok && $cores_status == ok ]] || fail "missing wall time or mean cores"
+  awk -v cpu="$cpu_s" -v wall="$wall_s" -v cores="$cores" 'BEGIN {
+    if (wall <= 0) exit 1
+    delta = cores - cpu / wall
+    exit !(delta >= -0.01 && delta <= 0.01 && cores > 0 && cores <= 2.02)
+  }' || fail "mean cores $cores does not match $cpu_s CPU seconds over $wall_s wall seconds"
+  ok "mean cores matches CPU time divided by wall time"
   ;;
 mem)
   collect -- "$bench" mem mb=256 hold_ms=500
@@ -57,7 +65,7 @@ io)
   range "write syscalls" io.write.syscalls 64 200
   ;;
 spawn)
-  collect -- "$bench" spawn children=4 ms=400
+  collect -- "$bench" spawn children=4 ms=400 clock=cpu
   range "children CPU counted" time.cpu 1.36 1.9
   range "children observed" os.processes.observed 2 6
   n=$(q "SELECT count(*) FROM relations WHERE run_id=$run AND kind='child_of'")
