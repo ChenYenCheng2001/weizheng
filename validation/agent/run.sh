@@ -17,7 +17,7 @@ for trial in $(seq "$trials"); do
   if [[ $arm == wz ]]; then
     printf '{"mcpServers":{"wz":{"command":"%s","args":["mcp","--db","%s/.wz/wz.db"]}}}' "$wz" "$ws" >"$ws/.mcp.json"
     tools+=(mcp__wz__collect mcp__wz__query mcp__wz__diff)
-    prompt+=$'\n\nAn MCP server `wz` (tools collect, query, diff) is available for measuring programs.'
+    prompt+=$'\n\nAn MCP server `wz` (tools collect, query, diff) is available for measuring programs. One collect\ncall can run a build step (setup), measure the program, show its output, and diff against an earlier\nlabeled run (compare).'
   else
     echo '{"mcpServers":{}}' >"$ws/.mcp.json"
   fi

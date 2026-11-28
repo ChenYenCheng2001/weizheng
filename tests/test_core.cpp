@@ -230,6 +230,7 @@ static void output_digest_and_compare() {
   int64_t n = -1;
   json r = run_collect(db, {"/bin/sh", "-c", "printf abc"});
   CHECK(stdout_sha(db, r["run"], &n) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && n == 3);
+  CHECK(render_collect(r).find("stdout       3 B sha256 ba7816bf8f01: abc") != std::string::npos);  // shown in summary
   r = run_collect(db, {"true"});
   CHECK(stdout_sha(db, r["run"], &n) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" && n == 0);
   r = run_collect(db, {"/bin/sh", "-c", "printf abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"});
@@ -249,6 +250,25 @@ static void output_digest_and_compare() {
   j = collect(db, c, Budget::cli());
   CHECK(j["diff"]["output"]["stdout"]["state"] == "differs");
   CHECK(j["diff"]["a"]["label"] == "again");
+
+  // setup: runs before measuring, unobserved; a failure returns its output and records no run.
+  const std::string built = (fs::temp_directory_path() / ("wz-built-" + std::to_string(getpid()))).string();
+  CollectArgs s;
+  s.setup = {"/bin/sh", "-c", "printf built > " + built};
+  s.command = {"cat", built};
+  json sj = collect(db, s, Budget::cli());
+  CHECK(sj["status"] == "ok" && render_collect(sj).find(": built") != std::string::npos);
+  std::filesystem::remove(built);
+  const int64_t runs_before = scalar(db, "SELECT count(*) FROM runs");
+  s.setup = {"/bin/sh", "-c", "echo 'mm.cpp:3: error: boom' >&2; exit 3"};
+  std::string msg;
+  try {
+    collect(db, s, Budget::cli());
+  } catch (const std::exception& e) {
+    msg = e.what();
+  }
+  CHECK(msg.find("exited 3") != std::string::npos && msg.find("error: boom") != std::string::npos);
+  CHECK(scalar(db, "SELECT count(*) FROM runs") == runs_before);
 }
 
 int main() {

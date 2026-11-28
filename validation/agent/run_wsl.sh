@@ -37,7 +37,9 @@ Use ./lx bash -c '...' when you need pipes or loops on the Linux side."
     prompt+="
 
 An MCP server \`wz\` (tools collect, query, diff) is available for measuring programs. It runs inside
-Linux: pass cwd \"$ws_lin\" and Linux-side commands, e.g. command [\"./prog\"]."
+Linux: pass cwd \"$ws_lin\" and Linux-side commands, e.g. command [\"./prog\"]. One collect call can
+run a build step (setup), measure the program, show its output, and diff against an earlier labeled
+run (compare)."
   else
     echo '{"mcpServers":{}}' >"$ws/.mcp.json"
   fi

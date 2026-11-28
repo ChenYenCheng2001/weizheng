@@ -31,6 +31,7 @@ struct CollectArgs {
   std::vector<std::string> deep;     // deep collectors to enable ("all" = every one)
   std::vector<std::string> only;     // restrict shallow collectors (empty = all)
   std::string compare;               // run selector: also return diff(compare, new run)
+  std::vector<std::string> setup;    // argv run once before measuring (e.g. a build); not observed
 };
 
 struct QueryArgs {

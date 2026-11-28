@@ -41,6 +41,12 @@ wz diff baseline candidate
 
 Read the changes alongside the verdict. For example, a candidate that takes less time but uses more peak memory can show a `trade-off`. To check how elapsed time was measured, run `wz query candidate --trace time.wall`.
 
+You can also build, measure, and compare in one step. `--setup` runs once before the measurement and is not measured. If it fails, `wz` prints its output and records nothing. `--compare` adds the diff against the baseline, including whether the program's output is byte-identical:
+
+```bash
+wz collect --label candidate --setup 'make app' --compare baseline -- ./app --input sample.json
+```
+
 ### Use with an AI agent
 
 Give an agent with terminal access the exact workload and ask it to run `wz` on the same platform as the program. For example:
@@ -69,6 +75,12 @@ wz diff baseline candidate
 ```
 
 結果會列出各項指標的變化。例如候選版更快，但記憶體峰值增加，可能會顯示 `trade-off`。想查經過時間如何量得，可執行 `wz query candidate --trace time.wall`。
+
+也可以一步完成建置、量測與比較。`--setup` 會在量測前執行一次，不計入量測；失敗時 `wz` 會印出它的輸出，且不記錄任何結果。`--compare` 會附上與 baseline 的比較，並指出程式輸出是否逐位元組相同：
+
+```bash
+wz collect --label candidate --setup 'make app' --compare baseline -- ./app --input sample.json
+```
 
 ### 交給 AI agent
 

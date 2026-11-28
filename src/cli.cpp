@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cstdio>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 #include "ops.hpp"
@@ -16,6 +17,7 @@ const char* const kUsage =
     "\n"
     "  wz collect [opts] -- CMD [ARGS...]   run CMD under observation, store one run\n"
     "      --label L  --compare RUN (also diff against RUN)  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
+    "      --setup 'CMD ARGS'            run once before measuring, unobserved (e.g. a build)\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
     "      --only cpu,memory,profile,... restrict shallow collectors (profile = hot functions)\n"
     "  wz query [RUN]                     summary: shallow everywhere, worst branch expanded\n"
@@ -107,6 +109,11 @@ int collect_cmd(Args& a) {
     else if (a.opt("--timeout", v)) c.timeout_s = number<double>(v, "--timeout");
     else if (a.opt("--interval", v)) c.interval_ms = number<int>(v, "--interval");
     else if (a.opt("--only", v)) c.only = split(v);
+    else if (a.opt("--setup", v)) {  // whitespace-separated argv, no shell (use sh -c '...' for one)
+      std::istringstream in(v);
+      c.setup.clear();
+      for (std::string w; in >> w;) c.setup.push_back(w);
+    }
     else if (a.opt("--deep", v)) c.deep = split(v);
     else if (a.flag("--deep")) c.deep = {"all"};
     else if (a.flag("--json")) as_json = true;
