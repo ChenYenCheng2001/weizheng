@@ -46,12 +46,19 @@ cpu)
   read -r wall_s wall_status _ <<<"$(metric time.wall)"
   read -r cores cores_status _ <<<"$(metric cpu.cores.mean)"
   [[ $wall_status == ok && $cores_status == ok ]] || fail "missing wall time or mean cores"
-  awk -v cpu="$cpu_s" -v wall="$wall_s" -v cores="$cores" 'BEGIN {
+  # The host's CPU-time clock may run fast or slow vs wall time (VMs); wz calibrates and records it.
+  ratio=$(q "SELECT ifnull(json_extract(env, '\$.cpu_clock_ratio'), 1) FROM runs WHERE id=$run")
+  awk -v cpu="$cpu_s" -v wall="$wall_s" -v cores="$cores" -v ratio="$ratio" 'BEGIN {
     if (wall <= 0) exit 1
     delta = cores - cpu / wall
-    exit !(delta >= -0.01 && delta <= 0.01 && cores > 0 && cores <= 2.02)
-  }' || fail "mean cores $cores does not match $cpu_s CPU seconds over $wall_s wall seconds"
-  ok "mean cores matches CPU time divided by wall time"
+    exit !(delta >= -0.01 && delta <= 0.01 && cores > 0 && cores <= 2.02 * ratio)
+  }' || fail "mean cores $cores does not match $cpu_s CPU seconds over $wall_s wall seconds (clock ratio $ratio)"
+  ok "mean cores matches CPU time divided by wall time (host CPU clock ratio $ratio)"
+  # A biased host must be flagged in the summary, not silently reported as normal.
+  if awk -v r="$ratio" 'BEGIN { exit !(r > 1.02 || r < 0.98) }'; then
+    "$wz" query --db "$db" last | grep -q '^! host CPU-time accounting runs' || fail "clock bias not flagged in summary"
+    ok "host CPU-clock bias flagged in summary"
+  fi
   ;;
 mem)
   collect -- "$bench" mem mb=256 hold_ms=500

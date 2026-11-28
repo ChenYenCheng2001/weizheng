@@ -230,6 +230,7 @@ static void output_digest_and_compare() {
   int64_t n = -1;
   json r = run_collect(db, {"/bin/sh", "-c", "printf abc"});
   CHECK(stdout_sha(db, r["run"], &n) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && n == 3);
+  CHECK(render_collect(r).find("stdout       3 B sha256 ba7816bf8f01: abc") != std::string::npos);  // shown in summary
   r = run_collect(db, {"true"});
   CHECK(stdout_sha(db, r["run"], &n) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" && n == 0);
   r = run_collect(db, {"/bin/sh", "-c", "printf abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"});

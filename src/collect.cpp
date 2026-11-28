@@ -5,6 +5,9 @@
 #include <signal.h>
 #include <unistd.h>
 #endif
+#ifndef _WIN32
+#include <time.h>
+#endif
 
 #include <algorithm>
 #include <climits>
@@ -236,6 +239,30 @@ Digest digest_of(const fs::path& path) {
   for (int i = 0; i < 8; ++i) std::snprintf(hex + 8 * i, 9, "%08x", h[i]);
   return {static_cast<int64_t>(total), hex};
 }
+
+#ifndef _WIN32
+// CPU seconds the kernel accounts per wall second for one busy thread. 1.0 on bare metal; VMs can
+// disagree (sched_clock vs clocksource: +10.4% measured on a WSL2 host), which inflates rusage
+// CPU time and cores. Measured once per process; preemption only lowers it, so keep the max.
+double cpu_clock_ratio() {
+  static const double ratio = [] {
+    auto now = [](clockid_t c) {
+      timespec t{};
+      clock_gettime(c, &t);
+      return static_cast<double>(t.tv_sec) * 1e9 + static_cast<double>(t.tv_nsec);
+    };
+    double best = 0;
+    volatile double x = 1;
+    for (int i = 0; i < 3; ++i) {
+      const double m0 = now(CLOCK_MONOTONIC), c0 = now(CLOCK_THREAD_CPUTIME_ID);
+      while (now(CLOCK_MONOTONIC) - m0 < 10e6) x = x * 1.0000001;
+      best = std::max(best, (now(CLOCK_THREAD_CPUTIME_ID) - c0) / (now(CLOCK_MONOTONIC) - m0));
+    }
+    return std::round(best * 1000) / 1000;
+  }();
+  return ratio;
+}
+#endif
 
 // ---- one repetition ----
 struct Rep {
@@ -617,6 +644,9 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   const ClockCalibration cal = calibrate_clock();
   json env = json::object();
   env["wz_version"] = WZ_VERSION;
+#ifndef _WIN32
+  env["cpu_clock_ratio"] = cpu_clock_ratio();
+#endif
 
   Stmt ins = db.prepare(
       "INSERT INTO runs(label,command,cwd,status,started_at_ns,mono_start_ns,clock_offset_ns,clock_error_ns,"

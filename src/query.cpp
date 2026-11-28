@@ -222,6 +222,18 @@ json summary(const Db& db, int64_t run, const Budget& b) {
             {"unknown", unknown_groups(rows, off)}, {"off", off}};
   // Where CPU time goes, at the shallowest code level: top functions by self samples.
   if (json hot = node_listing(rows, "function", "", 3); !hot["nodes"].empty()) j["hot"] = hot["nodes"];
+  {  // Host accounting bias that affects every CPU-time metric of this run: say it, do not hide it.
+    Stmt e = db.prepare("SELECT json_extract(env, '$.cpu_clock_ratio') FROM runs WHERE id=?1");
+    e.bind(1, run);
+    if (e.step() && !e.null(0) && std::fabs(e.f64(0) - 1.0) > 0.02) {
+      char w[200];
+      std::snprintf(w, sizeof w,
+                    "host CPU-time accounting runs %+.1f%% vs wall clock (calibrated): time.cpu and cpu.cores are "
+                    "as the kernel reports them",
+                    (e.f64(0) - 1.0) * 100);
+      j["warnings"] = json::array({w});
+    }
+  }
   if (!worst.empty()) {
     json ex = {{"group", worst}, {"severity", worst_sev}, {"severity_metric", severity[worst].second},
                {"items", all_items.count(worst) ? all_items[worst] : json::array()}};
@@ -491,13 +503,24 @@ std::vector<MetricRow> load_metrics(const Db& db, int64_t run, std::string_view 
 
 json run_header(const Db& db, int64_t run) {
   Stmt s = db.prepare(
-      "SELECT r.id, r.label, r.status, r.exit_code, r.term_signal, r.command, r.cwd, r.started_at_ns, r.conditions, m.value "
+      "SELECT r.id, r.label, r.status, r.exit_code, r.term_signal, r.command, r.cwd, r.started_at_ns, r.conditions, m.value, "
+      "r.stdout_tail, r.stdout_bytes, r.stdout_sha256 "
       "FROM runs r LEFT JOIN nodes n ON n.run_id=r.id AND n.kind='run' "
       "LEFT JOIN metrics m ON m.run_id=r.id AND m.node_id=n.id AND m.metric_id='time.wall' WHERE r.id=?1");
   s.bind(1, run);
   if (!s.step()) throw std::runtime_error("no run " + std::to_string(run));
   const json cond = parse_or_empty(s.text(8));
+  // Last lines of stdout (≤ 3 lines, ≤ 240 B), so one collect both measures and shows the result.
+  std::string out = s.text(10);
+  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+  std::size_t cut = out.size();
+  for (int lines = 0; lines < 3 && cut != std::string::npos && cut > 0; ++lines) cut = out.rfind('\n', cut - 1);
+  if (cut != std::string::npos && cut < out.size()) out = out.substr(cut + 1);
+  if (out.size() > 240) out = "..." + out.substr(out.size() - 237);
   return {{"id", s.i64(0)},
+          {"stdout_last", out},
+          {"stdout_bytes", opt_json(s.opt_i64(11))},
+          {"stdout_sha256", s.null(12) ? json() : json(s.text(12))},
           {"label", s.null(1) ? json(nullptr) : json(s.text(1))},
           {"status", s.text(2)},
           {"exit_code", opt_json(s.opt_i64(3))},
@@ -614,7 +637,20 @@ std::string header_line(const json& r) {
   if (!r["wall_s"].is_null()) s += " " + fmt_value(r["wall_s"].get<double>(), "s");
   if (r.value("repeat", 1) > 1) s += " x" + std::to_string(r["repeat"].get<int>());
   if (!r["label"].is_null()) s += " [" + r["label"].get<std::string>() + "]";
-  return s + " `" + cmd_line(r["command"]) + "`";
+  s += " `" + cmd_line(r["command"]) + "`";
+  if (r.contains("stdout_bytes") && !r["stdout_bytes"].is_null()) {
+    const auto bytes = r["stdout_bytes"].get<int64_t>();
+    s += "\nstdout       ";
+    if (bytes == 0) {
+      s += "empty";
+    } else {
+      s += std::to_string(bytes) + " B sha256 " + r["stdout_sha256"].get<std::string>().substr(0, 12) + ": ";
+      std::string last = r["stdout_last"].get<std::string>();
+      std::replace(last.begin(), last.end(), '\n', '|');
+      s += last;
+    }
+  }
+  return s;
 }
 
 std::string render_nodes(const json& nl, const std::string& indent) {
@@ -656,6 +692,8 @@ std::string render_query(const json& j) {
     if (s.empty()) s = "no runs yet: wz collect -- <command>\n";
   } else if (view == "summary") {
     s += header_line(j["run"]) + "\n";
+    if (j.contains("warnings"))
+      for (const auto& w : j["warnings"]) s += "! " + w.get<std::string>() + "\n";
     for (const auto& g : j["groups"]) {
       std::string name = g["group"].get<std::string>();
       if (g.contains("severity")) name += " " + pct(g["severity"].get<double>());
