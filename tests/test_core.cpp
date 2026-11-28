@@ -87,8 +87,10 @@ static int64_t synthetic_run(Db& db, const char* label, std::vector<std::tuple<c
   db.exec("INSERT INTO nodes(run_id,kind,key,name) VALUES(" + std::to_string(run) + ",'run','run','run')");
   const int64_t node = db.last_id();
   for (auto& [id, v, st] : m) {
-    Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status) VALUES(?1,?2,?3,1,?4,?5)");
-    s.bind(1, run).bind(2, node).bind(3, id).bind(5, st);
+    const auto* definition = find_metric(id);
+    if (!definition) throw std::invalid_argument("unknown synthetic metric: " + std::string(id));
+    Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status) VALUES(?1,?2,?3,?6,?4,?5)");
+    s.bind(1, run).bind(2, node).bind(3, id).bind(5, st).bind(6, static_cast<int64_t>(definition->version));
     if (std::string(st) == "ok") s.bind(4, v);
     else s.bind(4, std::nullopt);
     s.run();
