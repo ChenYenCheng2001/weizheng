@@ -62,6 +62,7 @@ json query_defs(const std::string& prefix);
 json diff(const Db& db, const DiffArgs& args, const Budget& budget);
 
 std::string render_collect(const json& j);
+std::string render_collect_brief(const json& j);  // `wz run`
 std::string render_query(const json& j);
 std::string render_diff(const json& j);
 

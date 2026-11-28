@@ -13,12 +13,14 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <random>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 #include "clock.hpp"
@@ -158,7 +160,7 @@ std::string sanitize_utf8(std::string_view s) {
     const std::size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
     bool ok = n > 0 && i + n <= s.size();
     for (std::size_t k = 1; ok && k < n; ++k) ok = (static_cast<unsigned char>(s[i + k]) >> 6) == 2;
-    if (ok && (c >= 0x20 || c == '\n' || c == '\t' || n > 1)) {
+    if (ok && (c >= 0x20 || c == '\n' || c == '\r' || c == '\t' || n > 1)) {  // keep CRLF (Windows) intact
       out.append(s.substr(i, n));
       i += n;
     } else {
@@ -800,6 +802,41 @@ std::string render_collect(const json& j) {
   if (j.contains("error")) s += "error: " + j["error"].get<std::string>() + "\n";
   s += render_query(j["summary"]);
   if (j.contains("diff")) s += render_diff(j["diff"]);
+  return s;
+}
+
+// `wz run`: only what replaces `time` + output check + comparison. Everything else stays one query away.
+std::string render_collect_brief(const json& j) {
+  std::string s;
+  for (const auto& n : j["notes"]) s += "note: " + n.get<std::string>() + "\n";
+  if (j.contains("error")) s += "error: " + j["error"].get<std::string>() + "\n";
+  std::istringstream sum(render_query(j["summary"]));
+  int hidden_unknowns = 0;
+  for (std::string line; std::getline(sum, line);) {
+    std::istringstream w(line);
+    std::string first, second;
+    w >> first >> second;
+    const bool core = first == "time" || first == "cpu" || first == "memory";
+    const bool severe = !second.empty() && second.back() == '%' && std::atof(second.c_str()) >= 10;  // e.g. "gpu 25%"
+    if (first == "run" || first == "stdout" || first == "!" || first == "hot" || core || severe) s += line + "\n";
+    else if (first == "?") {
+      if (second.rfind("time", 0) == 0 || second.rfind("cpu", 0) == 0 || second.rfind("memory", 0) == 0) s += line + "\n";
+      else ++hidden_unknowns;
+    }
+  }
+  if (hidden_unknowns)
+    s += "? " + std::to_string(hidden_unknowns) + " more unknown line(s): wz query " +
+         std::to_string(j["run"].get<int64_t>()) + "\n";
+  if (j.contains("diff")) {
+    std::istringstream d(render_diff(j["diff"]));
+    int changes = 0;
+    for (std::string line; std::getline(d, line);) {
+      const bool change = line.rfind("worse", 0) == 0 || line.rfind("better", 0) == 0;
+      if (line.rfind("diff ", 0) == 0 || line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 ||
+          line.rfind("stderr:", 0) == 0 || (change && changes++ < 5))
+        s += line + "\n";
+    }
+  }
   return s;
 }
 

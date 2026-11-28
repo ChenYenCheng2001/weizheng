@@ -47,6 +47,8 @@ You can also build, measure, and compare in one step. `--setup` runs once before
 wz collect --label candidate --setup 'make app' --compare baseline -- ./app --input sample.json
 ```
 
+`wz run` takes the same options and prints only the essentials: status, output, time, CPU, memory, hot functions and the comparison. Its exit code is the program's, so it can replace `time` in a script.
+
 ### Use with an AI agent
 
 Give an agent with terminal access the exact workload and ask it to run `wz` on the same platform as the program. For example:
@@ -55,7 +57,7 @@ Give an agent with terminal access the exact workload and ask it to run `wz` on 
 
 For MCP, configure your client to launch `wz mcp` over stdio. On Windows, point it at `wz.exe` to measure Windows programs. Use the Linux build inside WSL for Linux workloads. Available metrics depend on the platform, and the output explains missing observations.
 
-To keep measurement cheap, Claude Code can hand it to the `wz-measure` subagent in [.claude/agents/wz-measure.md](.claude/agents/wz-measure.md). It runs on Haiku and can only call wz and read files. It cannot edit code or start other agents, and it returns a short verdict. Copy the file into your project's `.claude/agents/`.
+To keep measurement cheap, Claude Code can hand it to the `wz-measure` subagent in [.claude/agents/wz-measure.md](.claude/agents/wz-measure.md). It runs on Haiku, measures with `wz run`, and has only Bash and file reading. It cannot edit code or start other agents, and it returns a short verdict. Copy the file into your project's `.claude/agents/`.
 
 ### Benchmarks
 
@@ -68,8 +70,11 @@ One host: WSL2 Ubuntu 24.04, 16 logical CPUs, RTX 3060 Ti, GCC 13. Every run is 
 | 2 | Sonnet | 2 | 8/8 | +5% · +9% | −40% · −46% | −39% · −50% |
 | 3 | Sonnet | 3 | 12/12 | +32% · +3% | +4% · −42% | −17% · −55% |
 | 4 | Haiku | 3 | 12/12 | −5% · +32% | −7% · +26% | −40% · −21% |
+| 5 | Haiku | 3 | 12/12 | +27% · +6% | +21% · +8% | −22% · −42% |
 
-Pairs are matmul · hotspot. Round 1 ran before several fixes and is not shown. In short: every run passed in both arms, and wz shortened the loop in all six task-rounds. It cut context tokens in four of six and tool calls in only one of six, because agents tend to call wz on top of shell timing rather than instead of it. These are small samples (n = 2–3), so read them as indications. Reproduce with `validation/agent/run.sh` (Linux) or `run_wsl.sh` (Windows + WSL), judged by `validation/agent/check.sh`.
+Pairs are matmul · hotspot. Round 1 ran before several fixes and is not shown. In short: every run passed in both arms, and wz shortened the loop in all eight task-rounds. It cut context tokens in four of eight and tool calls in one of eight. A breakdown of the calls explains why: each wz call replaced about one shell call, and the MCP client spent one extra call per run loading the wz tool definitions. `wz run` is aimed at that gap, since it measures inside the shell call the agent already makes. These are small toy tasks (n = 2–3), so read them as indications. Reproduce with `validation/agent/run.sh` (Linux) or `run_wsl.sh` (Windows + WSL), judged by `validation/agent/check.sh`.
+
+**Real project check.** The batch simulation of a private game-engine project (C++20, Windows, about 7,000 lines) was measured with the native Windows build, against references that do not use wz. Wall time came to 1.67 s ± 15 ms, against 1.75–1.79 s from bash timing that also includes process start. wz's stdout SHA-256 matched `sha256sum`. wz also showed that 1 and 80 simulated fights both take about 1.7 s, so startup dominates. A light A/B on speeding that simulation up by 1.5× with identical output (Haiku, 50-turn cap, one run stalled and was excluded) had no passing run in either arm. One wz-arm run reached 3.49× but changed the output, and the independent judge rejected it. The task is too hard for that model and turn budget to compare the arms.
 
 **Measurement accuracy.** Workloads with a known answer, checked in CI by `ctest -L validation`:
 
@@ -110,6 +115,8 @@ wz diff baseline candidate
 wz collect --label candidate --setup 'make app' --compare baseline -- ./app --input sample.json
 ```
 
+`wz run` 接受相同的選項，只印出重點：狀態、輸出、耗時、CPU、記憶體、熱點函式與比較結果。它的結束碼就是程式的結束碼，可以在腳本裡直接取代 `time`。
+
 ### 交給 AI agent
 
 把量測指令交給有終端機權限的 agent，請它在目標程式所在的平台執行 `wz`。例如：
@@ -118,7 +125,7 @@ wz collect --label candidate --setup 'make app' --compare baseline -- ./app --in
 
 使用 MCP 時，在 client 設定以 stdio 啟動 `wz mcp`。量測 Windows 程式時，請啟動原生 `wz.exe`。在 WSL 量測 Linux 程式時，請使用 Linux 版。可用的指標依平台而異，結果會說明未取得的指標。
 
-想降低量測的用量，可在 Claude Code 把量測交給 [.claude/agents/wz-measure.md](.claude/agents/wz-measure.md) 的 `wz-measure` 子 agent。它使用 Haiku，只能呼叫 wz 與讀檔，不能改程式，也不能再啟動其他 agent，最後回傳簡短結論。把檔案複製到你專案的 `.claude/agents/` 即可。
+想降低量測的用量，可在 Claude Code 把量測交給 [.claude/agents/wz-measure.md](.claude/agents/wz-measure.md) 的 `wz-measure` 子 agent。它使用 Haiku，以 `wz run` 量測，只有 Bash 與讀檔權限，不能改程式，也不能再啟動其他 agent，最後回傳簡短結論。把檔案複製到你專案的 `.claude/agents/` 即可。
 
 ### 基準測試
 
@@ -131,8 +138,11 @@ wz collect --label candidate --setup 'make app' --compare baseline -- ./app --in
 | 2 | Sonnet | 2 | 8/8 | +5% · +9% | −40% · −46% | −39% · −50% |
 | 3 | Sonnet | 3 | 12/12 | +32% · +3% | +4% · −42% | −17% · −55% |
 | 4 | Haiku | 3 | 12/12 | −5% · +32% | −7% · +26% | −40% · −21% |
+| 5 | Haiku | 3 | 12/12 | +27% · +6% | +21% · +8% | −22% · −42% |
 
-每格依序為 matmul · hotspot。第 1 輪在多項修正之前執行，未列入。總結：兩組每次都通過；6 組任務輪次中，wz 全部縮短了循環時間，4 組降低了 context tokens，但只有 1 組減少工具呼叫，因為 agent 傾向在 shell 計時之外再加呼叫 wz，而不是用 wz 取代。樣本小（n = 2–3），請當作參考。重現方式：Linux 用 `validation/agent/run.sh`，Windows + WSL 用 `run_wsl.sh`，由 `validation/agent/check.sh` 驗收。
+每格依序為 matmul · hotspot。第 1 輪在多項修正之前執行，未列入。總結：兩組每次都通過；8 組任務輪次中，wz 全部縮短了循環時間，4 組降低了 context tokens，只有 1 組減少工具呼叫。拆解呼叫後可以看出原因：每次 wz 呼叫大約只抵掉一次 shell 呼叫，而 MCP client 每次試跑還要多花一次呼叫載入 wz 的工具定義。`wz run` 就是針對這個缺口設計的：它在 agent 原本就會發出的 shell 呼叫裡完成量測。這些是小型練習題，樣本小（n = 2–3），請當作參考。重現方式：Linux 用 `validation/agent/run.sh`，Windows + WSL 用 `run_wsl.sh`，由 `validation/agent/check.sh` 驗收。
+
+**真實專案驗證。** 以 Windows 原生版量測一個私人遊戲引擎專案（C++20、Windows、約 7,000 行）的批次模擬，並對照不使用 wz 的參考值。wz 量到 1.67 s ± 15 ms，bash 計時（含啟動程序的時間）為 1.75–1.79 s；wz 記錄的輸出 SHA-256 與 `sha256sum` 一致。wz 也顯示模擬 1 場與 80 場都約 1.7 s，表示時間幾乎都花在啟動。另做了一輪輕量 A/B：把這個模擬加速 1.5 倍且輸出不變（Haiku、上限 50 回合，1 次停頓未計入），兩組都沒有通過。有一次 wz 組做到 3.49 倍，但改變了輸出，被獨立驗收腳本判為失敗。這題對該模型和回合上限來說太難，無法比較兩組。
 
 **量測正確性。** 使用答案已知的工作負載，CI 以 `ctest -L validation` 檢查：
 

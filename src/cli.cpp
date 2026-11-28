@@ -16,6 +16,7 @@ const char* const kUsage =
     "wz — a mirror for coding agents (native collectors + SQLite + MCP)\n"
     "\n"
     "  wz collect [opts] -- CMD [ARGS...]   run CMD under observation, store one run\n"
+    "  wz run [opts] -- CMD [ARGS...]       same, brief report: drop-in for `time` (exit code passes through)\n"
     "      --label L  --compare RUN (also diff against RUN)  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
     "      --setup 'CMD ARGS'            run once before measuring, unobserved (e.g. a build)\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
@@ -93,7 +94,7 @@ void print(const json& j, bool as_json, std::string (*render)(const json&)) {
   std::cout.flush();
 }
 
-int collect_cmd(Args& a) {
+int collect_cmd(Args& a, bool brief = false) {
   CollectArgs c;
   std::string db = Db::default_path(), v;
   bool as_json = false;
@@ -123,7 +124,7 @@ int collect_cmd(Args& a) {
   if (c.command.empty()) throw std::invalid_argument("collect: missing command (wz collect -- CMD ...)");
   Db d(db);
   const json j = collect(d, c, Budget::cli());
-  print(j, as_json, render_collect);
+  print(j, as_json, brief ? render_collect_brief : render_collect);
   const std::string st = j["status"];
   if (st == "timeout") return 124;
   if (st == "error") return j["exit_code"].is_null() ? 125 : j["exit_code"].get<int>();
@@ -199,6 +200,7 @@ int cli_main(int argc, char** argv) {
   const std::string cmd = a.v[a.i++];
   try {
     if (cmd == "collect") return collect_cmd(a);
+    if (cmd == "run") return collect_cmd(a, true);
     if (cmd == "query") return query_cmd(a);
     if (cmd == "diff") return diff_cmd(a);
     if (cmd == "mcp") {

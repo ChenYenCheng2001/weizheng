@@ -512,7 +512,8 @@ json run_header(const Db& db, int64_t run) {
   const json cond = parse_or_empty(s.text(8));
   // Last lines of stdout (≤ 3 lines, ≤ 240 B), so one collect both measures and shows the result.
   std::string out = s.text(10);
-  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+  out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());  // CRLF -> LF for display
+  while (!out.empty() && out.back() == '\n') out.pop_back();
   std::size_t cut = out.size();
   for (int lines = 0; lines < 3 && cut != std::string::npos && cut > 0; ++lines) cut = out.rfind('\n', cut - 1);
   if (cut != std::string::npos && cut < out.size()) out = out.substr(cut + 1);

@@ -14,6 +14,7 @@ add_test(NAME cli_version COMMAND wz --version)
 set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "^wz ${PROJECT_VERSION} ")
 
 add_test(NAME mcp_stdio COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/mcp_smoke.sh $<TARGET_FILE:wz>)
+add_test(NAME run_smoke COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_smoke.sh $<TARGET_FILE:wz>)
 
 # Validation against workloads with known ground truth (exit 77 = skipped: capability absent).
 foreach(case cpu mem io spawn hot alloc gpu blindspots)
