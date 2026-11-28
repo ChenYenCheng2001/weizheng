@@ -15,7 +15,7 @@ const char* const kUsage =
     "wz — a mirror for coding agents (native collectors + SQLite + MCP)\n"
     "\n"
     "  wz collect [opts] -- CMD [ARGS...]   run CMD under observation, store one run\n"
-    "      --label L  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
+    "      --label L  --compare RUN (also diff against RUN)  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
     "      --only cpu,memory,profile,... restrict shallow collectors (profile = hot functions)\n"
     "  wz query [RUN]                     summary: shallow everywhere, worst branch expanded\n"
@@ -101,7 +101,8 @@ int collect_cmd(Args& a) {
       break;
     }
     if (a.peek().rfind("--", 0) != 0) break;
-    if (a.opt("--db", db) || a.opt("--label", c.label) || a.opt("--cwd", c.cwd)) continue;
+    if (a.opt("--db", db) || a.opt("--label", c.label) || a.opt("--cwd", c.cwd) || a.opt("--compare", c.compare))
+      continue;
     if (a.opt("--repeat", v)) c.repeat = number<int>(v, "--repeat");
     else if (a.opt("--timeout", v)) c.timeout_s = number<double>(v, "--timeout");
     else if (a.opt("--interval", v)) c.interval_ms = number<int>(v, "--interval");

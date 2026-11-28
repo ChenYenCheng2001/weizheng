@@ -526,10 +526,13 @@ json query(const Db& db, const QueryArgs& a, const Budget& b) {
     return j;
   }
   if (a.output) {
-    Stmt s = db.prepare("SELECT stdout_tail, stderr_tail FROM runs WHERE id=?1");
+    Stmt s = db.prepare(
+        "SELECT stdout_tail, stderr_tail, stdout_bytes, stdout_sha256, stderr_bytes, stderr_sha256 FROM runs WHERE id=?1");
     s.bind(1, run);
     s.step();
-    return {{"view", "output"}, {"run", run}, {"stdout", s.text(0)}, {"stderr", s.text(1)}};
+    return {{"view", "output"}, {"run", run}, {"stdout", s.text(0)}, {"stderr", s.text(1)},
+            {"stdout_bytes", opt_json(s.opt_i64(2))}, {"stdout_sha256", s.null(3) ? json() : json(s.text(3))},
+            {"stderr_bytes", opt_json(s.opt_i64(4))}, {"stderr_sha256", s.null(5) ? json() : json(s.text(5))}};
   }
   if (!a.metric.empty()) {
     const auto rows = load_metrics(db, run, a.metric);
@@ -779,10 +782,21 @@ std::string render_query(const json& j) {
       s += "\n";
     }
   } else if (view == "output") {
-    s += "--- stdout (tail)\n" + j["stdout"].get<std::string>();
-    if (!s.empty() && s.back() != '\n') s += "\n";
-    s += "--- stderr (tail)\n" + j["stderr"].get<std::string>();
-    if (s.back() != '\n') s += "\n";
+    for (const char* stream : {"stdout", "stderr"}) {
+      const std::string k(stream);
+      const std::string text = j[k].get<std::string>();
+      std::string head = "--- " + k;
+      if (j.value(k + "_bytes", json()).is_null()) {
+        head += " (tail; full size unknown)";
+      } else {
+        const auto bytes = j[k + "_bytes"].get<int64_t>();
+        const bool whole = text.rfind("...", 0) != 0;  // tails of truncated output start with "..."
+        head += std::string(whole ? " (complete, " : " (tail of ") + std::to_string(bytes) + " B, sha256 " +
+                j[k + "_sha256"].get<std::string>().substr(0, 12) + ")";
+      }
+      s += head + "\n" + text;
+      if (s.back() != '\n') s += "\n";
+    }
   }
   return s;
 }

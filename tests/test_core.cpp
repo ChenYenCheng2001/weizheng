@@ -14,6 +14,7 @@
 #include "collectors/collector.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
+#include "schema_sql.hpp"
 
 using namespace wz;
 namespace fs = std::filesystem;
@@ -63,10 +64,10 @@ static void db_migration_and_defs() {
   const std::string p = temp_db();
   {
     Db db(p);
-    CHECK(db.schema_version() == 1);
+    CHECK(db.schema_version() == static_cast<int>(std::size(kMigrations)));
     CHECK(scalar(db, "SELECT count(*) FROM metric_defs") == static_cast<int64_t>(kMetricCount));
   }
-  { Db again(p); CHECK(again.schema_version() == 1); }  // idempotent
+  { Db again(p); CHECK(again.schema_version() == static_cast<int>(std::size(kMigrations))); }  // idempotent
   {
     Db db(p);
     db.exec("UPDATE metric_defs SET unit='x' WHERE id='time.wall'");
@@ -215,8 +216,44 @@ static void mcp_budget_and_privileges() {
   CHECK(mcp_call_tool(db, p, ok)["isError"] == false);
 }
 
+static std::string stdout_sha(const Db& db, int64_t run, int64_t* bytes = nullptr) {
+  Stmt s = db.prepare("SELECT stdout_sha256, stdout_bytes FROM runs WHERE id=?1");
+  s.bind(1, run);
+  s.step();
+  if (bytes) *bytes = s.i64(1);
+  return s.text(0);
+}
+
+// Full-output digests (FIPS 180-4 vectors incl. the two-block padding case) and collect+compare.
+static void output_digest_and_compare() {
+  Db db(temp_db());
+  int64_t n = -1;
+  json r = run_collect(db, {"/bin/sh", "-c", "printf abc"});
+  CHECK(stdout_sha(db, r["run"], &n) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && n == 3);
+  r = run_collect(db, {"true"});
+  CHECK(stdout_sha(db, r["run"], &n) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" && n == 0);
+  r = run_collect(db, {"/bin/sh", "-c", "printf abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"});
+  CHECK(stdout_sha(db, r["run"], &n) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" && n == 56);
+
+  CollectArgs c;
+  c.command = {"/bin/sh", "-c", "echo same"};
+  c.label = "base";
+  collect(db, c, Budget::cli());
+  c.label = "again";
+  c.compare = "base";
+  json j = collect(db, c, Budget::cli());
+  CHECK(j.contains("diff") && j["diff"]["output"]["stdout"]["state"] == "identical");
+  CHECK(render_collect(j).find("stdout: identical") != std::string::npos);
+  c.command = {"/bin/sh", "-c", "echo other"};
+  c.compare = "last";  // resolved before the new run exists: the previous run
+  j = collect(db, c, Budget::cli());
+  CHECK(j["diff"]["output"]["stdout"]["state"] == "differs");
+  CHECK(j["diff"]["a"]["label"] == "again");
+}
+
 int main() {
   const std::pair<const char*, std::function<void()>> tests[] = {
+      {"output_digest_and_compare", output_digest_and_compare},
       {"registry_ownership", registry_ownership},
       {"db_migration_and_defs", db_migration_and_defs},
       {"selectors_and_diff", selectors_and_diff},
