@@ -57,6 +57,26 @@ json context_diff(const Db& db, int64_t a, int64_t b) {
   return out;
 }
 
+// Whole-output equality from the stored digests (schema v2). Unknown when either side has none.
+json output_diff(const Db& db, int64_t a, int64_t b) {
+  auto load = [&](int64_t id) {
+    Stmt s = db.prepare("SELECT stdout_bytes, stdout_sha256, stderr_bytes, stderr_sha256 FROM runs WHERE id=?1");
+    s.bind(1, id);
+    s.step();
+    return std::array<json, 4>{opt_json(s.opt_i64(0)), s.null(1) ? json() : json(s.text(1)), opt_json(s.opt_i64(2)),
+                               s.null(3) ? json() : json(s.text(3))};
+  };
+  const auto x = load(a), y = load(b);
+  json out = json::object();
+  for (int i : {0, 2}) {
+    const char* stream = i == 0 ? "stdout" : "stderr";
+    std::string state = "unknown";
+    if (!x[i + 1].is_null() && !y[i + 1].is_null()) state = x[i + 1] == y[i + 1] ? "identical" : "differs";
+    out[stream] = {{"state", state}, {"a_bytes", x[i]}, {"b_bytes", y[i]}, {"a_sha256", x[i + 1]}, {"b_sha256", y[i + 1]}};
+  }
+  return out;
+}
+
 }  // namespace
 
 json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
@@ -139,7 +159,7 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
           {"node_kind", args.node},  {"threshold", args.threshold}, {"changes", changes},
           {"changes_total", total},  {"better", better},        {"worse", worse},
           {"unchanged", unchanged},  {"unknown", unknown},      {"missing", missing},
-          {"verdict", verdict},      {"context", context_diff(db, ra, rb)}};
+          {"verdict", verdict},      {"context", context_diff(db, ra, rb)}, {"output", output_diff(db, ra, rb)}};
 }
 
 std::string render_diff(const json& j) {
@@ -199,6 +219,21 @@ std::string render_diff(const json& j) {
     std::string c;
     for (const auto& x : j["context"]) c += (c.empty() ? "" : "; ") + x.get<std::string>();
     s += "context: " + c + "\n";
+  }
+  if (j.contains("output")) {  // stdout always; stderr only when it is not identical
+    for (const char* stream : {"stdout", "stderr"}) {
+      const auto& o = j["output"][stream];
+      const std::string st = o["state"];
+      if (std::string(stream) == "stderr" && st == "identical") continue;
+      s += std::string(stream) + ": " + st;
+      if (st == "identical")
+        s += " (" + std::to_string(o["a_bytes"].get<int64_t>()) + " B, sha256 " + o["a_sha256"].get<std::string>().substr(0, 12) + ")";
+      else if (st == "differs")
+        s += " (" + std::to_string(o["a_bytes"].get<int64_t>()) + " B -> " + std::to_string(o["b_bytes"].get<int64_t>()) + " B)";
+      else
+        s += " (no full-output digest for one of the runs)";
+      s += "\n";
+    }
   }
   return s;
 }

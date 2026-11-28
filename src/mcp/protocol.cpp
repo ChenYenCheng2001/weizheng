@@ -20,7 +20,8 @@ constexpr const char* kVersions[] = {"2025-06-18", "2025-03-26", "2024-11-05"};
 
 constexpr const char* kInstructions =
     "weizheng observes real program behaviour natively and keeps every run in SQLite, so you never need to "
-    "hold reports in context. Measure a workload with collect. Compare labeled baseline and candidate runs with diff. "
+    "hold reports in context. Measure a workload with collect. Compare labeled baseline and candidate runs with diff, "
+    "or in the same call with collect compare=<baseline> (also reports whether stdout is byte-identical). "
     "When profiling is available, use hot functions and targeted heap or CUDA measurements for more detail. "
     "Lines starting with '?' are explicit unknowns (unsupported/denied/unknown), never zeros. "
     "query trace=<metric> shows definition, source, fidelity, error and time base.";

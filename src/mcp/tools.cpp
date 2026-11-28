@@ -43,6 +43,9 @@ json mcp_tool_list() {
          schema({{"command", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 1},
                               {"description", "argv, executed without a shell; use [\"sh\",\"-c\",\"...\"] if needed"}}},
                  {"label", {{"type", "string"}, {"description", "name to query/diff later (e.g. 'baseline')"}}},
+                 {"compare", {{"type", "string"},
+                              {"description", "run to diff against in the same call (e.g. 'baseline'); "
+                                              "includes whether stdout is byte-identical"}}},
                  {"cwd", {{"type", "string"}}},
                  {"repeat", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10}, {"description", "mean ± stddev"}}},
                  {"timeout_s", {{"type", "number"}, {"description", "per repetition, max 600"}}},
@@ -99,6 +102,7 @@ json mcp_call_tool(std::unique_ptr<Db>& db, const std::string& db_path, const js
       CollectArgs c;
       c.command = arg<std::vector<std::string>>(a, "command", {});
       c.label = arg<std::string>(a, "label", "");
+      c.compare = arg<std::string>(a, "compare", "");
       c.cwd = arg<std::string>(a, "cwd", "");
       c.repeat = arg<int>(a, "repeat", 1);
       c.timeout_s = arg<double>(a, "timeout_s", 0);

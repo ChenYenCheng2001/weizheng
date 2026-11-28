@@ -38,9 +38,11 @@ target_include_directories(wz_json SYSTEM INTERFACE third_party/json)
 
 # ---- schema embedded at build time ----
 file(READ ${CMAKE_SOURCE_DIR}/schema/001_init.sql WZ_SCHEMA_001)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/schema/001_init.sql)
+file(READ ${CMAKE_SOURCE_DIR}/schema/002_output_digest.sql WZ_SCHEMA_002)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/schema/001_init.sql
+                                                                ${CMAKE_SOURCE_DIR}/schema/002_output_digest.sql)
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/schema_sql.hpp
-     CONTENT "#pragma once\n#include <string_view>\nnamespace wz {\n// Index i upgrades user_version i -> i+1.\ninline constexpr std::string_view kMigrations[] = {\nR\"wzsql(@WZ_SCHEMA_001@)wzsql\",\n};\n}  // namespace wz\n"
+     CONTENT "#pragma once\n#include <string_view>\nnamespace wz {\n// Index i upgrades user_version i -> i+1.\ninline constexpr std::string_view kMigrations[] = {\nR\"wzsql(@WZ_SCHEMA_001@)wzsql\",\nR\"wzsql(@WZ_SCHEMA_002@)wzsql\",\n};\n}  // namespace wz\n"
      @ONLY)
 
 # ---- warnings (own code only) ----

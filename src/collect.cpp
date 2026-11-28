@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -176,6 +178,65 @@ std::string tail_of(const fs::path& path, std::size_t max) {
   return (size > kept ? "..." : "") + sanitize_utf8(tail);
 }
 
+// SHA-256 of a whole captured stream (FIPS 180-4), so output equality is evidence, not a tail guess.
+struct Digest {
+  std::optional<int64_t> bytes;
+  std::string sha256;
+};
+
+Digest digest_of(const fs::path& path) {
+  static constexpr uint32_t K[64] = {
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+  uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  auto rotr = [](uint32_t x, int r) { return (x >> r) | (x << (32 - r)); };
+  auto block = [&](const unsigned char* p) {
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i)
+      w[i] = uint32_t{p[4 * i]} << 24 | uint32_t{p[4 * i + 1]} << 16 | uint32_t{p[4 * i + 2]} << 8 | p[4 * i + 3];
+    for (int i = 16; i < 64; ++i) {
+      const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+      const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+    for (int i = 0; i < 64; ++i) {
+      const uint32_t t1 = k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i];
+      const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+      k = g, g = f, f = e, e = d + t1, d = c, c = b, b = a, a = t1 + t2;
+    }
+    h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e, h[5] += f, h[6] += g, h[7] += k;
+  };
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return {};
+  unsigned char buf[64];
+  uint64_t total = 0;
+  std::size_t n = 0;
+  for (;;) {
+    in.read(reinterpret_cast<char*>(buf), 64);
+    n = static_cast<std::size_t>(in.gcount());
+    total += n;
+    if (n < 64) break;
+    block(buf);
+  }
+  unsigned char tail[128] = {};
+  std::memcpy(tail, buf, n);
+  tail[n] = 0x80;
+  const std::size_t len = n + 9 <= 64 ? 64 : 128;
+  for (int i = 0; i < 8; ++i) tail[len - 1 - static_cast<std::size_t>(i)] = static_cast<unsigned char>((total * 8) >> (8 * i));
+  block(tail);
+  if (len == 128) block(tail + 64);
+  char hex[65];
+  for (int i = 0; i < 8; ++i) std::snprintf(hex + 8 * i, 9, "%08x", h[i]);
+  return {static_cast<int64_t>(total), hex};
+}
+
 // ---- one repetition ----
 struct Rep {
   Output out;
@@ -183,6 +244,7 @@ struct Rep {
   std::optional<int> exit_code, term_signal;
   int64_t t0 = 0, wall_ns = 0;
   std::string stdout_tail, stderr_tail, error;
+  Digest out_digest, err_digest;
 };
 
 bool is_on(std::string_view name, bool deep, const CollectArgs& a) {
@@ -310,6 +372,8 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
 
   rep.stdout_tail = tail_of(ctx.probe_dir + "/stdout", b.max_tail_bytes);
   rep.stderr_tail = tail_of(ctx.probe_dir + "/stderr", b.max_tail_bytes);
+  rep.out_digest = digest_of(ctx.probe_dir + "/stdout");
+  rep.err_digest = digest_of(ctx.probe_dir + "/stderr");
   return rep;
 }
 #else
@@ -375,6 +439,8 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t, j
   rep.error = result.error;
   rep.stdout_tail = tail_of(stdout_path, b.max_tail_bytes);
   rep.stderr_tail = tail_of(stderr_path, b.max_tail_bytes);
+  rep.out_digest = digest_of(stdout_path);
+  rep.err_digest = digest_of(stderr_path);
   const auto settings = collector_settings(a);
   const auto wall = static_cast<double>(rep.wall_ns) / 1e9;
   const auto cpu = result.user_s && result.system_s
@@ -544,6 +610,10 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   const auto cwd_utf8 = cwd.u8string();
   a.cwd.assign(cwd_utf8.begin(), cwd_utf8.end());
 
+  // Resolve the comparison run before this run exists, so "last" means the previous run.
+  const std::optional<int64_t> compare_id =
+      a.compare.empty() ? std::nullopt : std::optional<int64_t>(resolve_run(db, a.compare));
+
   const ClockCalibration cal = calibrate_clock();
   json env = json::object();
   env["wz_version"] = WZ_VERSION;
@@ -580,6 +650,12 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   const auto term_signal = last.term_signal;
   const int64_t t0_last = last.t0, t0_first = reps.front().t0, wall_last = last.wall_ns;
   const std::string out_tail = last.stdout_tail, err_tail = last.stderr_tail;
+  const Digest out_digest = last.out_digest, err_digest = last.err_digest;
+  for (const Rep& r : reps)
+    if (r.out_digest.sha256 != out_digest.sha256) {
+      notes.push_back("stdout differs across repetitions (stored digest is the last repetition's)");
+      break;
+    }
 
   Output out = merge(reps);
   const std::size_t dropped = cap_events(out.events, b.max_events);
@@ -598,12 +674,16 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
     persist(db, run, out);
     Stmt up = db.prepare(
         "UPDATE runs SET status=?2, exit_code=?3, term_signal=?4, ended_at_ns=?5, started_at_ns=?6, "
-        "mono_start_ns=?7, env=?8, conditions=?9, stdout_tail=?10, stderr_tail=?11 WHERE id=?1");
+        "mono_start_ns=?7, env=?8, conditions=?9, stdout_tail=?10, stderr_tail=?11, stdout_bytes=?12, "
+        "stdout_sha256=?13, stderr_bytes=?14, stderr_sha256=?15 WHERE id=?1");
     up.bind(1, run).bind(2, status).bind(3, exit_code).bind(4, term_signal);
     up.bind(5, cal.offset_ns + t0_last + wall_last).bind(6, cal.offset_ns + t0_first).bind(7, t0_last);
     up.bind(8, env.dump(-1, ' ', false, json::error_handler_t::replace));
     up.bind(9, cond.dump(-1, ' ', false, json::error_handler_t::replace));
     up.bind(10, out_tail).bind(11, err_tail);
+    up.bind(12, out_digest.bytes).bind(14, err_digest.bytes);
+    if (out_digest.bytes) up.bind(13, out_digest.sha256);
+    if (err_digest.bytes) up.bind(15, err_digest.sha256);
     up.run();
     tx.commit();
   }
@@ -614,6 +694,12 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   QueryArgs q;
   q.run = std::to_string(run);
   j["summary"] = query(db, q, b);
+  if (compare_id) {  // collect + diff in one call: the usual next step of an optimization loop
+    DiffArgs d;
+    d.a = std::to_string(*compare_id);
+    d.b = std::to_string(run);
+    j["diff"] = diff(db, d, b);
+  }
   return j;
 }
 
@@ -621,7 +707,9 @@ std::string render_collect(const json& j) {
   std::string s;
   for (const auto& n : j["notes"]) s += "note: " + n.get<std::string>() + "\n";
   if (j.contains("error")) s += "error: " + j["error"].get<std::string>() + "\n";
-  return s + render_query(j["summary"]);
+  s += render_query(j["summary"]);
+  if (j.contains("diff")) s += render_diff(j["diff"]);
+  return s;
 }
 
 }  // namespace wz

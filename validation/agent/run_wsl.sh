@@ -18,11 +18,17 @@ for trial in $(seq "$trials"); do
   ws=$(mktemp -d "${TMPDIR:-/tmp}/wz-agent-$task-$arm.XXXXXX")
   cp "$here/tasks/$task/"*.cpp "$ws/"
   ws_lin=$(lin "$ws")
+  # Same Linux runner for both arms: exact argv into WSL in the task directory, no shell re-quoting.
+  printf '#!/usr/bin/env bash\n# lx CMD [ARGS...]: run argv on Linux (WSL) in %s\nMSYS_NO_PATHCONV=1 exec wsl.exe -d Ubuntu --cd %q -e "$@"\n' \
+    "$ws_lin" "$ws_lin" >"$ws/lx"
+  chmod +x "$ws/lx"
   prompt="$(cat "$here/tasks/$task/prompt.md")
 
 Environment: this machine runs Windows, but the program must be built and run on Linux. Edit the
-files in the current directory. Run every build/run/measure command inside WSL, for example:
-  wsl.exe -d Ubuntu -- bash -lc 'cd $ws_lin && g++ -O2 -o prog file.cpp && ./prog'"
+files in the current directory. Run Linux commands with the ./lx wrapper, which passes its arguments
+unchanged to Linux and runs them in this task's directory ($ws_lin), for example:
+  ./lx g++ -O2 -o prog file.cpp && ./lx ./prog
+Use ./lx bash -c '...' when you need pipes or loops on the Linux side."
   tools=(Bash Read Edit Write Glob Grep)
   if [[ $arm == wz ]]; then
     printf '{"mcpServers":{"wz":{"command":"wsl.exe","args":["-d","Ubuntu","--","%s","mcp","--db","%s/.wz/wz.db"]}}}' \
