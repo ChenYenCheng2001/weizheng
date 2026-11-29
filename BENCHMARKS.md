@@ -6,6 +6,26 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 **Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
 
+### Round 9: plan fixed before the first run
+
+Windows, Haiku, the release archive of v0.3.0, rehearsed before the tag: `wz run` in the shell against no wz, set up as in round 8. The plan (20 runs per cell, six primary outcomes, Holm correction) was written down before the first run. **A usage limit stopped it after 25 of 80 runs:** n = 6 per cell, 7 for `matmul` without wz, whose last run the limit cut off; it counts as failed and is kept. No run was added or dropped. The other 24 passed the judge.
+
+| Mean | without wz | with wz | | p | Holm |
+|---|---|---|---|---|---|
+| `matmul` context tokens | 143,327 | 74,001 | −48% | 0.009 | 0.028 |
+| `matmul` API requests | 7.1 | 4.2 | −42% | 0.012 | 0.028 |
+| `matmul` wall time | 123 s | 37 s | −70% | 0.013 | 0.028 |
+| `hotspot` context tokens | 146,609 | 71,951 | −51% | 0.004 | 0.022 |
+| `hotspot` API requests | 8.0 | 4.0 | −50% | 0.004 | 0.022 |
+| `hotspot` wall time | 46 s | 19 s | −60% | 0.002 | 0.013 |
+
+Two-sided permutation test on the means, all arrangements. Without the cut-off run all six Holm values are 0.013.
+
+- **The speedups:** `matmul` 15.7× without wz, 11.0× with it (p = 0.35; 18.1× and p = 0.15 without the cut-off run). `hotspot` 57.4× and 55.1× (p = 0.71). Both tasks were met in every finished run, but part of the time saved in `matmul` may be optimization not done.
+- Secondary, not corrected: tool calls −31% (p = 0.051) · −38% (0.002), cost −48% (0.014) · −28% (0.004), output tokens −55% (0.013) · −33% (0.002).
+- The speedup an agent states agrees with the judge within 30% in 50% of the wz runs of `matmul` (without wz 86%) and in 100% of `hotspot` (without wz 0%). The judge measures with wz from program start to exit, while agents without wz often time the shell too, which favours the wz arm.
+- Two small tasks, one model, one machine, in use by its owner.
+
 ### Round 8: as released
 
 Windows, Haiku, n = 5 per cell, 30/30 passed. wz is installed and on `PATH`. The prompt is the task alone, the same for every arm. No personal settings, plugins, instructions or memory are loaded.
@@ -81,14 +101,50 @@ Programs with a known answer, checked in CI.
 
 At the released 100 Hz, half a second of CPU gives about 50 samples, and a function's share can be off by more than 10 points.
 
-**Is a change real?** How often an unchanged program was reported as better or worse, on a busy desktop (wall time varied by 3–13% between runs):
+**Is a change real?** v0.3.0 on a Windows desktop in use: a Python program and two C++ programs (called 17 ms and 85 ms in the scripts; about 25 and 74 ms with process start in the later comparison below), each as it is and with a load. Two comparisons with a plan fixed before; 360 pairs of unchanged runs and 120 changed ones per column. Not from the same time, so compare columns only inside the second.
 
-| | single runs | `--repeat 3` | `--repeat 5` |
+| | First comparison: `--repeat 3` | Second: `--repeat 3` | Second: `--repeat 5` |
 |---|---|---|---|
-| Python, 0.1 s | 38 of 48 | 12 of 48 | 2 of 24 |
-| C++, 0.9 s | 4 of 20 | 0 of 20 | 0 of 24 |
+| Nothing changed, but better or worse reported | 18 of 360 (5.0%) | 30 of 360 (8.3%) | 9 of 360 (2.5%) |
+| 10% more work, found | 41 of 120 | 14 of 120 | 11 of 120 |
+| 20% more work, found | 72 of 120 | 48 of 120 | 48 of 120 |
 
-The first two columns were measured in alternation with v0.2.0 (38, 18 and 4, 4), which forgot the tick error of CPU times when repeating; `--repeat 5` was measured at another time. An earlier claim here, 0 of 24 with `--repeat 3`, came from a quiet machine and did not hold. Three repetitions are a compromise: enough for the large changes agents look for, not for a change under 30% of a short, noisy program, which 3 repetitions found in 10 of 40 comparisons.
+- "20% more work" made wall time 12–18% longer, because start-up is fixed ("10%": 7–9%). A verdict on a difference that small is often not found, and sometimes found where nothing changed.
+- Seven of the nine false verdicts of `--repeat 5` are in metrics other than time.
+- Single runs, v0.2.0: 38 of 48 (Python, 0.1 s) and 4 of 20 (C++, 0.9 s) unchanged comparisons were called a change. An earlier claim here, 0 of 24 with `--repeat 3`, came from a quiet machine and did not hold.
+
+## Against other measurement tools
+
+No AI takes part. Every tool measures the same program twice, A and then B, and says whether B is slower. B does the same work as A, or 10% or 20% more. The plan was fixed before the first run: 210 pairs, tools in random order, 3.0 hours, no errors, no run dropped. Windows desktop in use; two C++ programs (25 and 74 ms) and a Python program (113 ms).
+
+hyperfine 2.0.0 with its own `welch_ttest.py` (p < 0.05), pyperf 2.11.0 with `compare_to`, asv 0.6.6 with `asv compare`. **wz dev is not released:** `--repeat auto` (10 repetitions) with asv's rule, copied, so being as careful as asv is by design.
+
+| | Nothing changed, change reported | 20% more work: slower, as planned | 20% more work: slower, wall time only | 10% more work: slower, wall time only | Seconds per comparison |
+|---|---|---|---|---|---|
+| wz dev, `--repeat auto` | 1 of 120 (0.8%) | 51 of 60 | 32 of 60 | 0 of 30 | 2.0 |
+| wz v0.3.0, `--repeat 5` | 8 of 120 (6.7%) | 39 of 60 | 20 of 60 | 8 of 30 | 1.1 |
+| wz v0.3.0, `--repeat 3` | 11 of 120 (9.2%) | 45 of 60 | 27 of 60 | 7 of 30 | 0.7 |
+| hyperfine, default | 30 of 120 (25%) | 45 of 60 | 45 of 60 | 22 of 30 | 6.7 |
+| hyperfine, 10 runs | 12 of 120 (10%) | 40 of 60 | 40 of 60 | 14 of 30 | 2.6 |
+| pyperf, default | 7 of 45 (16%) | 23 of 24 | 23 of 24 | not measured | 58 |
+| pyperf, 10 values | 13 of 120 (11%) | 37 of 60 | 37 of 60 | 17 of 30 | 10.7 |
+| asv, default | 0 of 120 (0%) | 16 of 60 | 16 of 60 | 0 of 30 | 6.3 |
+| one plain timing | 33 of 120 (28%) | 51 of 60 | 51 of 60 | 14 of 30 | 0.2 |
+| mean of three plain timings | 37 of 120 (31%) | 52 of 60 | 52 of 60 | 21 of 30 | 0.5 |
+
+The plan compares wz dev with three defaults on two outcomes (Fisher, Holm over 6). False reports: fewer than hyperfine (p < 0.0001) and pyperf (p = 0.002), no difference from asv (p = 1). 20% more work, as planned: no difference from hyperfine or pyperf (p = 0.76 each), more than asv (p < 0.0001).
+
+**The planned outcome favours wz, so read the wall-time column.** The plan counts any change wz reports. On the Python program the extra work took 14% more peak memory (a separate launcher agrees) and wz found 20 of those 20 pairs, 1 of them by wall time; the other tools gave no memory here. On wall time only, decided after the run and not corrected, wz dev finds 32 of 60: fewer than hyperfine (p = 0.02) and pyperf (p = 0.0001) by default, not different from their 10-run settings (p = 0.19, 0.46), more than asv (p = 0.005; asv runs a command inside Python, which dilutes short programs).
+
+Where wz is worse:
+
+- **Small slowdowns.** A change must be about 10%, so none of the +10% pairs was found by time. The extra work made wall time 14.5%, 16% and 6% longer (25 ms, 74 ms, Python) on the +20% pairs: the Python one is below the limit by design. Tools that find more also report changes that are not there in 10–25% of unchanged pairs, plain timing in about 30%.
+- **Python hot functions.** Two functions at 75/25 of the CPU: py-spy 72/28. wz sees only the interpreter. (Native code: wz 73/27.)
+- **Length.** One workflow prints 1,557–1,648 characters in wz dev, 1,490–1,578 in hyperfine, 1,554 in asv, 862–892 in pyperf (10 values). hyperfine's and asv's contain long scratch paths; wz shortens them. wz's text also has CPU, memory, hot functions and whether the output is the same.
+
+Not settled: the reported wall time of A, against a separate launcher, is 0.82–0.96 of it in wz, 0.87–0.98 in hyperfine, 0.97–1.12 in pyperf and 0.89–0.99 in asv. The clocks include different parts of process start, so this does not say which is right.
+
+Limits: plan, harness and programs are by wz's side; wz dev is a MinGW build, the released one MSVC; one machine, three programs, Windows only; pyperf's default only 69 pairs, because it takes a minute; hyperfine prints no verdict, so its script decides; pyperf's "hidden because not significant" counts as no change. Not run: perf, samply, benchstat, Google Benchmark (Linux only, administrator rights, Go only, or a C++ library). The plan, harness and raw data are not in the repository yet.
 
 ## Overhead
 
