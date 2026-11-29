@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <d3d11.h>
+#include <dxgi.h>
 #include <windows.h>
 #endif
 
@@ -43,6 +44,13 @@ int gpu(long mb, long ms) {
   ID3D11Device* device = nullptr;
   ID3D11DeviceContext* context = nullptr;
   if (!create || FAILED(create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)))
+    return 3;
+  // Without a GPU the "hardware" device is Microsoft's software renderer, which has no GPU memory.
+  IDXGIDevice* dxgi = nullptr;
+  IDXGIAdapter* adapter = nullptr;
+  DXGI_ADAPTER_DESC desc{};
+  if (FAILED(device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi))) ||
+      FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&desc)) || desc.VendorId == 0x1414)
     return 3;
   std::vector<ID3D11Buffer*> buffers;
   for (long left = mb; left > 0; left -= 64) {
