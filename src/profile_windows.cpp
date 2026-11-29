@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <random>
 #include <set>
 #include <thread>
 
@@ -246,6 +247,7 @@ struct ThreadProfiler::Impl {
     DWORD pid = 0;
     ULONG64 cycles = 0;
     double debt = 0;
+    double due = 0;  // take a sample when debt reaches this
   };
   HANDLE job;
   std::atomic<bool> stopping{false};
@@ -266,7 +268,7 @@ struct ThreadProfiler::Impl {
     std::set<DWORD> live;
     auto found = [&](DWORD pid, DWORD tid, UniqueHandle h) {
       live.insert(tid);
-      if (h && !threads.count(tid)) threads.emplace(tid, Thread{std::move(h), pid, 0, 0});  // counts from its start
+      if (h && !threads.count(tid)) threads.emplace(tid, Thread{std::move(h), pid, 0, 0, 0});  // counts from its start
     };
     constexpr ACCESS_MASK kAccess = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION;
     // Per-process enumeration takes microseconds. The documented snapshot lists every thread of the system
@@ -374,23 +376,34 @@ struct ThreadProfiler::Impl {
     const double per_sample = hz ? *hz / 1000 * kSampleMs : 1;  // cycles; elsewhere any progress counts
     UniqueHandle timer{CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)};
     int64_t next_refresh = 0;
+    // Random moments: a fixed period locks onto loops of a similar period and then sees one side of them too often.
+    std::minstd_rand random(static_cast<unsigned>(ns0));
+    std::uniform_real_distribution<double> unit(0, 1);
+    std::vector<Thread*> due;
     while (!stopping) {
       if (const int64_t now = mono_ns(); now >= next_refresh) {
         refresh();
         next_refresh = now + 10'000'000;
       }
+      due.clear();
       for (auto& [tid, t] : threads) {
         ULONG64 cycles = 0;
         if (!QueryThreadCycleTime(t.handle.get(), &cycles)) continue;
         t.debt = std::min(t.debt + static_cast<double>(cycles - t.cycles), 4 * per_sample);
         t.cycles = cycles;
-        if (t.debt < per_sample) continue;
-        t.debt -= per_sample;
-        if (const uint64_t ip = instruction_pointer(t.handle.get())) attribute(t.pid, ip);
+        if (t.due == 0) t.due = per_sample * (0.5 + unit(random));
+        if (t.debt < t.due) continue;
+        t.debt -= t.due;
+        t.due = per_sample * (0.5 + unit(random));  // one period on average
+        due.push_back(&t);
       }
-      LARGE_INTEGER due{};
-      due.QuadPart = -15'000;  // the timer rounds up, so this wakes about every 2 ms
-      if (timer && SetWaitableTimer(timer.get(), &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer.get(), 10);
+      if (!due.empty())  // the timer only moves in steps of 0.5 ms
+        for (const int64_t until = mono_ns() + static_cast<int64_t>(unit(random) * 500'000); mono_ns() < until;) {}
+      for (Thread* t : due)
+        if (const uint64_t ip = instruction_pointer(t->handle.get())) attribute(t->pid, ip);
+      LARGE_INTEGER wake{};
+      wake.QuadPart = -5'000 - static_cast<LONGLONG>(unit(random) * 20'000);  // 0.5 to 2.5 ms, rounded up
+      if (timer && SetWaitableTimer(timer.get(), &wake, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer.get(), 10);
       else Sleep(2);
     }
   }

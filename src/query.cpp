@@ -223,7 +223,11 @@ json summary(const Db& db, int64_t run, const Budget& b) {
   json j = {{"view", "summary"}, {"run", run_header(db, run)}, {"groups", groups},
             {"unknown", unknown_groups(rows, off)}, {"off", off}};
   // Where CPU time goes, at the shallowest code level: top functions by self samples.
-  if (json hot = node_listing(rows, "function", "", 3); !hot["nodes"].empty()) j["hot"] = hot["nodes"];
+  if (json hot = node_listing(rows, "function", "", 3); !hot["nodes"].empty()) {
+    j["hot"] = hot["nodes"];
+    for (const auto& r : rows)
+      if (r.metric == "instruction.profile.samples" && r.node_kind == "run" && r.value) j["hot_samples"] = *r.value;
+  }
   {  // Host accounting bias that affects every CPU-time metric of this run: say it, do not hide it.
     Stmt e = db.prepare("SELECT json_extract(env, '$.cpu_clock_ratio') FROM runs WHERE id=?1");
     e.bind(1, run);
@@ -728,6 +732,8 @@ std::string render_query(const json& j) {
                              ? m["instruction.profile.self_ratio"].get<double>() : 0;
         line += (line.empty() ? "" : " · ") + pct(r) + " " + name;
       }
+      const double n = j.value("hot_samples", 0.0);
+      if (n > 0 && n < 20) line += " (only " + fmt_num(n) + (n < 1.5 ? " sample)" : " samples)");
       s += "hot          " + line + "\n";
     }
     if (j.contains("expanded")) {
