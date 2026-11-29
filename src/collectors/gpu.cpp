@@ -1,6 +1,13 @@
 // GPU: device memory, utilisation, power, clocks and throttling via NVML.
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <climits>
@@ -15,15 +22,25 @@ namespace wz {
 Nvml& Nvml::get() {
   static Nvml instance = [] {
     Nvml v;
+#ifdef _WIN32
+    HMODULE h = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);  // never from the working directory
+    if (!h) {
+      v.error = "NVML not available (nvml.dll)";
+      return v;
+    }
+    auto find = [&](const char* s) { return reinterpret_cast<void*>(GetProcAddress(h, s)); };
+#else
     void* h = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!h) {
       const char* e = dlerror();
       v.error = std::string("NVML not available (") + (e ? e : "libnvidia-ml.so.1") + ")";
       return v;
     }
+    auto find = [&](const char* s) { return dlsym(h, s); };
+#endif
     auto sym = [&](std::initializer_list<const char*> names) -> void* {
       for (const char* s : names)
-        if (void* p = dlsym(h, s)) return p;
+        if (void* p = find(s)) return p;
       return nullptr;
     };
     auto init = reinterpret_cast<int (*)()>(sym({"nvmlInit_v2", "nvmlInit"}));

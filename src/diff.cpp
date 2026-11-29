@@ -94,6 +94,9 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
   for (auto& [k, v] : A) keys.insert(k);
   for (auto& [k, v] : B) keys.insert(k);
 
+  const bool gpu_attributed = target_uses_gpu(rows_a) || target_uses_gpu(rows_b);
+  constexpr std::string_view kHeadline[] = {"time.wall", "time.cpu", "memory.rss.peak"};
+  std::map<std::string, json> by_metric;  // headline metrics, kept even when unchanged
   json changes = json::array(), unknown = json::array(), missing = json::array();
   int better = 0, worse = 0, unchanged = 0;
   for (const Key& k : keys) {
@@ -123,14 +126,12 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
     const bool floor_ok = std::max(std::fabs(va), std::fabs(vb)) >= floor_for(*d);
     const bool significant = floor_ok && std::fabs(delta) > 2 * sigma &&
                              (rel ? std::fabs(*rel) >= args.threshold : delta != 0);
-    if (!significant && !args.all) {
-      ++unchanged;
-      continue;
-    }
     std::string cls = "unchanged";
     if (significant) {
-      // System-wide metrics are not attributable to the target: reported, never part of the verdict.
-      if (d->dir == Direction::None || d->type == Type::Info || d->scope == "system") cls = "changed";
+      // Metrics not attributable to the target (system-wide, unused GPU): reported, never part of the verdict.
+      if (d->dir == Direction::None || d->type == Type::Info || d->scope == "system" ||
+          (d->scope == "device" && !gpu_attributed))
+        cls = "changed";
       else cls = ((delta < 0) == (d->dir == Direction::Lower)) ? "better" : "worse";
     }
     if (cls == "better") ++better;
@@ -140,8 +141,12 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
               {"rel", opt_json(rel)}, {"class", cls}};
     if (node != "run") c["node_name"] = node_name;
     if (sigma > 0) c["sigma"] = sigma;
-    changes.push_back(c);
+    if (k.kind == "run") by_metric[k.metric] = c;
+    if (significant || args.all) changes.push_back(c);
   }
+  json headline = json::array();
+  for (auto h : kHeadline)
+    if (auto it = by_metric.find(std::string(h)); it != by_metric.end()) headline.push_back(it->second);
   auto rank = [](const json& c) {
     const std::string cls = c["class"];
     return cls == "worse" ? 0 : cls == "better" ? 1 : cls == "changed" ? 2 : 3;
@@ -157,39 +162,40 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
   std::string verdict = better && worse ? "trade-off" : worse ? "regression" : better ? "improvement" : "no significant change";
   return {{"view", "diff"},          {"a", run_header(db, ra)}, {"b", run_header(db, rb)},
           {"node_kind", args.node},  {"threshold", args.threshold}, {"changes", changes},
-          {"changes_total", total},  {"better", better},        {"worse", worse},
+          {"headline", headline},    {"changes_total", total},  {"better", better},        {"worse", worse},
           {"unchanged", unchanged},  {"unknown", unknown},      {"missing", missing},
           {"verdict", verdict},      {"context", context_diff(db, ra, rb)}, {"output", output_diff(db, ra, rb)}};
 }
 
-std::string render_diff(const json& j) {
-  auto cmd = [](const json& h) { return short_cmd(h["command"]); };
-  auto label = [](const json& c) {  // device "gpu:0" -> "gpu0"; other nodes by name
-    if (!c.contains("node_name")) return std::string();
+std::string render_change(const json& c) {
+  std::string s = c["class"] == "unchanged" ? "same" : c["class"].get<std::string>();
+  s.resize(8, ' ');
+  if (c.contains("node_name")) {  // device "gpu:0" -> "gpu0"; other nodes by name
     std::string n = c["node"].get<std::string>();
     if (n.rfind("gpu:", 0) == 0) n.erase(3, 1);
     else n = c["node_name"].get<std::string>();
-    return n + ": ";
-  };
+    s += n + ": ";
+  }
+  const std::string unit = c["unit"];
+  s += c["metric"].get<std::string>() + " " + fmt_value(c["a"].get<double>(), unit) + " -> " +
+       fmt_value(c["b"].get<double>(), unit);
+  char b[48];
+  if (c["rel"].is_null()) std::snprintf(b, sizeof b, " (from 0)");
+  else std::snprintf(b, sizeof b, " (%+.3g%%)", c["rel"].get<double>() * 100);
+  s += b;
+  if (c.contains("sigma")) s += " ±" + fmt_value(c["sigma"].get<double>(), unit);
+  return s + "\n";
+}
+
+std::string render_diff(const json& j) {
+  auto cmd = [](const json& h) { return short_cmd(h["command"]); };
   auto run_name = [&](const json& h) {
     return std::to_string(h["id"].get<int64_t>()) + (h["label"].is_null() ? "" : "[" + h["label"].get<std::string>() + "]");
   };
   std::string s = "diff " + run_name(j["a"]) + " -> " + run_name(j["b"]);
   if (j["a"]["command"] != j["b"]["command"]) s += "  `" + cmd(j["a"]) + "` -> `" + cmd(j["b"]) + "`";
   s += "\n";
-  for (const auto& c : j["changes"]) {
-    std::string cls = c["class"].get<std::string>();
-    cls.resize(8, ' ');
-    const std::string unit = c["unit"];
-    s += cls + label(c) + c["metric"].get<std::string>() +
-         " " + fmt_value(c["a"].get<double>(), unit) + " -> " + fmt_value(c["b"].get<double>(), unit);
-    char b[48];
-    if (c["rel"].is_null()) std::snprintf(b, sizeof b, " (from 0)");
-    else std::snprintf(b, sizeof b, " (%+.3g%%)", c["rel"].get<double>() * 100);
-    s += b;
-    if (c.contains("sigma")) s += " ±" + fmt_value(c["sigma"].get<double>(), unit);
-    s += "\n";
-  }
+  for (const auto& c : j["changes"]) s += render_change(c);
   if (j["changes_total"].get<std::size_t>() > j["changes"].size())
     s += "... " + std::to_string(j["changes_total"].get<std::size_t>() - j["changes"].size()) + " more changes\n";
   for (const auto& m : j["missing"])

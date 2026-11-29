@@ -1,15 +1,15 @@
-#include "native_run.hpp"
+#include "observe_windows.hpp"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 #include <psapi.h>
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 
 #include "clock.hpp"
 
@@ -56,10 +56,38 @@ double seconds(FILETIME time) {
   return static_cast<double>(ticks.QuadPart) / 1e7;
 }
 
+// Samples on its own thread, so that a slow sample never delays noticing the target's exit.
+class Sampler {
+ public:
+  Sampler(JobObserver& observer, int64_t t0, int64_t interval_ns)
+      : thread_([this, &observer, t0, interval_ns] {
+          std::unique_lock lock(mutex_);
+          for (auto next = std::chrono::nanoseconds(interval_ns);; next += std::chrono::nanoseconds(interval_ns)) {
+            const auto wait = next - std::chrono::nanoseconds(mono_ns() - t0);
+            if (stop_.wait_for(lock, std::max(wait, std::chrono::nanoseconds(0)), [this] { return stopped_; })) return;
+            observer.sample(mono_ns() - t0);
+          }
+        }) {}
+  ~Sampler() {
+    {
+      const std::lock_guard lock(mutex_);
+      stopped_ = true;
+    }
+    stop_.notify_one();
+    thread_.join();
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable stop_;
+  bool stopped_ = false;
+  std::thread thread_;
+};
+
 }  // namespace
 
 NativeExit run_native(const CollectArgs& args, double timeout_s, const std::filesystem::path& stdout_path,
-                      const std::filesystem::path& stderr_path) {
+                      const std::filesystem::path& stderr_path, const NativeObserve* observe) {
   NativeExit out;
   out.started_ns = mono_ns();
   auto fail = [&](DWORD error) {
@@ -123,8 +151,17 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
     WaitForSingleObject(process.value, INFINITE);
     return fail(code);
   }
+  // Destroyed before the job: the profiler has to let go of every thread first.
+  std::optional<JobObserver> observer;
+  std::optional<ThreadProfiler> profiler;
+  if (observe) {
+    observer.emplace(job.value, child.dwProcessId, *observe);
+    if (!observe->collector_on || observe->collector_on("profile")) profiler.emplace(job.value);
+  }
   out.started_ns = mono_ns();
   if (ResumeThread(thread.value) == static_cast<DWORD>(-1)) return fail(GetLastError());
+  std::optional<Sampler> sampler;
+  if (observer) sampler.emplace(*observer, out.started_ns, observe->interval_ns);
   auto sample_memory = [&] {
     PROCESS_MEMORY_COUNTERS memory{};
     if (GetProcessMemoryInfo(process.value, &memory, sizeof(memory)) && memory.PeakWorkingSetSize > 0)
@@ -149,6 +186,9 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
     out.user_s = seconds(user);
     out.system_s = seconds(system);
   }
+  sampler.reset();
+  if (profiler) profiler->finish(out.out, observe->max_nodes);
+  if (observer) observer->finish(out);
   DWORD code = 0;
   if (!GetExitCodeProcess(process.value, &code)) return fail(GetLastError());
   out.exit_code = static_cast<int>(std::bit_cast<std::int32_t>(code));

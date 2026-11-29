@@ -33,6 +33,9 @@
 extern char** environ;
 #else
 #include "native_run.hpp"
+#ifdef _WIN32
+#include "observe_windows.hpp"
+#endif
 #endif
 
 namespace wz {
@@ -244,7 +247,7 @@ Digest digest_of(const fs::path& path) {
 
 // CollectArgs::setup (e.g. a build) runs once before measuring, unobserved. A failure aborts the call
 // with the command's own output, so a compile error costs one call instead of a separate build step.
-json run_setup(const CollectArgs& a, double timeout_s, const Budget& b) {
+json run_setup(const CollectArgs& a, double timeout_s, [[maybe_unused]] const Budget& b) {
   std::random_device rd;
   const fs::path dir = fs::temp_directory_path() / ("wz-setup-" + std::to_string(rd()) + std::to_string(rd()));
   fs::create_directories(dir);
@@ -292,7 +295,7 @@ json run_setup(const CollectArgs& a, double timeout_s, const Budget& b) {
   json info = {{"command", a.setup}, {"wall_s", static_cast<double>(mono_ns() - t0) / 1e9}, {"exit_code", opt_json(code)}};
   if (status != "ok" || code.value_or(1) != 0) {
     std::string cmd;
-    for (const auto& s : a.setup) cmd += (cmd.empty() ? "" : " ") + s;
+    for (const auto& arg : a.setup) cmd += (cmd.empty() ? "" : " ") + arg;
     const std::string o = tail_of(out, 600), e = tail_of(err, 1400);
     throw std::runtime_error("setup `" + cmd + "` " + (status != "ok" ? status : "exited " + std::to_string(code.value_or(-1))) +
                              (error.empty() ? "" : ": " + error) + " (nothing was measured)\n" + o +
@@ -497,15 +500,15 @@ fs::path make_native_temp_dir() {
   throw std::runtime_error("cannot create temporary output directory");
 }
 
-Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t, json* env) {
+Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t interval_ns, json* env) {
   Rep rep;
   if (env) {
     (*env)["os"] = native_os;
-    (*env)["cpu_time_scope"] =
 #ifdef _WIN32
-        "target process";
+    describe_windows(*env);
+    (*env)["cpu_time_scope"] = "target and all its descendants";
 #else
-        "target and descendants reaped by it";
+    (*env)["cpu_time_scope"] = "target and descendants reaped by it";
 #endif
     (*env)["peak_rss_scope"] = "single process";
   }
@@ -518,7 +521,10 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t, j
   } temp{make_native_temp_dir()};
   const auto stdout_path = temp.dir / "stdout";
   const auto stderr_path = temp.dir / "stderr";
-  const NativeExit result = run_native(a, timeout_s, stdout_path, stderr_path);
+  const auto settings = collector_settings(a);
+  const NativeObserve observe{interval_ns, b.max_nodes_per_kind,
+                              [&](std::string_view c) { return settings.value(std::string(c), true); }};
+  NativeExit result = run_native(a, timeout_s, stdout_path, stderr_path, &observe);
   rep.status = result.status;
   rep.exit_code = result.exit_code;
   rep.term_signal = result.signal;
@@ -529,7 +535,6 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t, j
   rep.stderr_tail = tail_of(stderr_path, b.max_tail_bytes);
   rep.out_digest = digest_of(stdout_path);
   rep.err_digest = digest_of(stderr_path);
-  const auto settings = collector_settings(a);
   const auto wall = static_cast<double>(rep.wall_ns) / 1e9;
   const auto cpu = result.user_s && result.system_s
                        ? std::optional<double>(*result.user_s + *result.system_s)
@@ -538,15 +543,22 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t, j
       {"time.wall", wall}, {"time.cpu", cpu}, {"time.cpu.user", result.user_s},
       {"time.cpu.system", result.system_s}, {"memory.rss.peak", result.peak_rss_bytes},
       {"cpu.cores.mean", cpu && wall > 0 ? std::optional<double>(*cpu / wall) : std::nullopt}};
+  std::set<std::string> observed_natively;
+  if (rep.status != "error") {
+    for (const auto& m : result.out.metrics) observed_natively.insert(m.metric);
+    rep.out = std::move(result.out);
+  }
   for (const auto& definition : kMetrics) {
     const std::string id(definition.id);
+    if (observed_natively.count(id)) continue;
     const auto collector = metric_collector(id);
     const auto observed = observations.find(id);
     if (rep.status == "error")
       rep.out.missing(id, Status::Unknown, "target failed to start or complete measurement");
+    else if (collector == "alloc" || collector == "cuda")
+      rep.out.missing(id, Status::Unsupported, "deep collector '" + std::string(collector) + "' is Linux-only");
     else if (id != "time.wall" && !settings.value(std::string(collector), true))
-      rep.out.missing(id, Status::NotCollected, collector == "alloc" || collector == "cuda"
-                          ? "deep collector off (--deep=" + std::string(collector) + ")" : "collector off (--only)");
+      rep.out.missing(id, Status::NotCollected, "collector off (--only)");
     else if (observed == observations.end())
       rep.out.missing(id, Status::Unsupported, "collector unavailable on " + std::string(native_os));
     else if (!observed->second)
@@ -811,7 +823,6 @@ std::string render_collect_brief(const json& j) {
   for (const auto& n : j["notes"]) s += "note: " + n.get<std::string>() + "\n";
   if (j.contains("error")) s += "error: " + j["error"].get<std::string>() + "\n";
   std::istringstream sum(render_query(j["summary"]));
-  int hidden_unknowns = 0;
   for (std::string line; std::getline(sum, line);) {
     std::istringstream w(line);
     std::string first, second;
@@ -819,24 +830,44 @@ std::string render_collect_brief(const json& j) {
     const bool core = first == "time" || first == "cpu" || first == "memory";
     const bool severe = !second.empty() && second.back() == '%' && std::atof(second.c_str()) >= 10;  // e.g. "gpu 25%"
     if (first == "run" || first == "stdout" || first == "!" || first == "hot" || core || severe) s += line + "\n";
-    else if (first == "?") {
-      if (second.rfind("time", 0) == 0 || second.rfind("cpu", 0) == 0 || second.rfind("memory", 0) == 0) s += line + "\n";
-      else ++hidden_unknowns;
-    }
+  }
+  // An unknown among the numbers shown above (or why there is no hot line) matters; the others are counted.
+  int hidden_unknowns = 0;
+  for (const auto& u : j["summary"]["unknown"]) {
+    std::string ids;
+    for (const char* m : {"time.wall", "time.cpu", "cpu.cores.mean", "memory.rss.peak", "instruction.profile.samples"})
+      for (const auto& id : u["metrics"])
+        if (id == m || id == std::string(group_of(m)) + ".*") ids += (ids.empty() ? "" : ",") + std::string(m);
+    if (ids.empty()) ++hidden_unknowns;
+    else s += "? " + ids + " " + u["status"].get<std::string>() + ": " + u["reason"].get<std::string>() + "\n";
   }
   if (hidden_unknowns)
     s += "? " + std::to_string(hidden_unknowns) + " more unknown line(s): wz query " +
          std::to_string(j["run"].get<int64_t>()) + "\n";
-  if (j.contains("diff")) {
-    std::istringstream d(render_diff(j["diff"]));
-    int changes = 0;
-    for (std::string line; std::getline(d, line);) {
-      const bool change = line.rfind("worse", 0) == 0 || line.rfind("better", 0) == 0;
-      if (line.rfind("diff ", 0) == 0 || line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 ||
-          line.rfind("stderr:", 0) == 0 || (change && changes++ < 5))
-        s += line + "\n";
-    }
+  if (!j.contains("diff")) return s;
+  // Time and memory first, changed or not; then every regression (up to 5). Other improvements stay one diff away.
+  const json& df = j["diff"];
+  std::string rows;
+  std::set<std::string> shown;
+  for (const auto& c : df["headline"]) {
+    rows += render_change(c);
+    shown.insert(c["metric"].get<std::string>());
   }
+  int worse = 0, hidden = 0;
+  for (const auto& c : df["changes"]) {
+    if (c["node"] == "run" && shown.count(c["metric"].get<std::string>())) continue;
+    if (c["class"] == "worse" && worse++ < 5) rows += render_change(c);
+    else if (c["class"] != "changed") ++hidden;
+  }
+  std::istringstream d(render_diff(df));
+  for (std::string line; std::getline(d, line);) {
+    if (line.rfind("diff ", 0) == 0) s += line + "\n" + rows;
+    if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0)
+      s += line + "\n";
+  }
+  if (hidden)
+    s += "... " + std::to_string(hidden) + " more change(s): wz diff " + std::to_string(df["a"]["id"].get<int64_t>()) +
+         " " + std::to_string(df["b"]["id"].get<int64_t>()) + "\n";
   return s;
 }
 

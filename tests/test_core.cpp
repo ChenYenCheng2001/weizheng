@@ -140,6 +140,56 @@ static void selectors_and_diff() {
   CHECK(diff(db, d, Budget::cli())["verdict"] == "no significant change");
 }
 
+// Device-wide GPU readings and observation quality must not describe a program that never used the GPU.
+static void attribution_and_headline() {
+  Db db(temp_db());
+  const double mib = 1024 * 1024;
+  auto cpu_run = [&](const char* label, double wall, double energy, double unresolved, double delta) {
+    return synthetic_run(db, label, {{"time.wall", wall, "ok"}, {"memory.rss.peak", 100e6, "ok"},
+                                     {"gpu.memory.total", 8192 * mib, "ok"},
+                                     {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                     {"gpu.memory.used.delta_max", delta, "ok"}, {"energy.gpu", energy, "ok"},
+                                     {"instruction.profile.unresolved_ratio", unresolved, "ok"}});
+  };
+  auto summary_of = [&](const char* label) {
+    QueryArgs q;
+    q.run = label;
+    return query(db, q, Budget::cli());
+  };
+  auto gpu_group = [](const json& j) {
+    for (const auto& g : j["groups"])
+      if (g["group"] == "gpu") return g;
+    return json();
+  };
+  cpu_run("cpu_base", 2.0, 96.8, 0.0001, 0);
+  cpu_run("cpu_cand", 1.0, 4.8, 0.004, 60.8 * mib);  // another process moved the device
+  const json s = summary_of("cpu_base");
+  CHECK(!gpu_group(s).contains("severity") && gpu_group(s)["attribution"] == "device-wide");
+  CHECK(!s.contains("expanded") || s["expanded"]["group"] != "gpu");
+  CHECK(render_query(s).find("gpu (device-wide, no target use seen)") != std::string::npos);
+
+  DiffArgs d;
+  d.a = "cpu_base";
+  d.b = "cpu_cand";
+  json j = diff(db, d, Budget::cli());
+  CHECK(j["verdict"] == "improvement");                 // only time.wall counts
+  CHECK(j["better"] == 1 && j["worse"] == 0);
+  CHECK(j["headline"].size() == 2);                     // time.cpu was not recorded: never invented
+  CHECK(j["headline"][0]["metric"] == "time.wall" && j["headline"][0]["class"] == "better");
+  CHECK(j["headline"][1]["metric"] == "memory.rss.peak" && j["headline"][1]["class"] == "unchanged");
+  CHECK(render_change(j["headline"][1]).rfind("same    memory.rss.peak", 0) == 0);
+
+  // A target that does use the GPU keeps severity, expansion and GPU regressions.
+  cpu_run("gpu_base", 1.0, 5, 0, 655 * mib);
+  cpu_run("gpu_cand", 1.0, 50, 0, 655 * mib);
+  const json g = summary_of("gpu_base");
+  CHECK(gpu_group(g).contains("severity") && !gpu_group(g).contains("attribution"));
+  CHECK(g["expanded"]["group"] == "gpu");
+  d.a = "gpu_base";
+  d.b = "gpu_cand";
+  CHECK(diff(db, d, Budget::cli())["verdict"] == "regression");  // energy.gpu
+}
+
 static void formatting_and_budget() {
   CHECK(fmt_value(1536, "bytes") == "1.5 KiB");
   CHECK(fmt_value(0.0123, "s") == "12.3 ms");
@@ -277,6 +327,7 @@ int main() {
       {"registry_ownership", registry_ownership},
       {"db_migration_and_defs", db_migration_and_defs},
       {"selectors_and_diff", selectors_and_diff},
+      {"attribution_and_headline", attribution_and_headline},
       {"formatting_and_budget", formatting_and_budget},
       {"collect_explicit_unknowns", collect_explicit_unknowns},
       {"collect_errors_and_timeout", collect_errors_and_timeout},

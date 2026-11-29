@@ -16,6 +16,11 @@ grep -q '^time ' <<<"$out" || fail "time line"
 out=$("$wz" run --label cand --compare base -- sh -c 'echo result 42' 2>&1) || fail "compare run"
 grep -q '^verdict: ' <<<"$out" || fail "verdict"
 grep -q '^stdout: identical' <<<"$out" || fail "stdout identical"
+grep -qE '^(same|better|worse) +time\.wall ' <<<"$out" || fail "time.wall missing from the comparison"
+grep -qE '^(same|better|worse) +memory\.rss\.peak ' <<<"$out" || fail "memory.rss.peak missing from the comparison"
+
+out=$("$wz" run --setup "echo 'two words' > made && test -f made" -- cat made 2>&1) || fail "setup with shell syntax"
+grep -q '^stdout .*: two words' <<<"$out" || fail "setup shell output"
 
 rc=0
 out=$("$wz" run -- sh -c 'exit 3' 2>&1) || rc=$?

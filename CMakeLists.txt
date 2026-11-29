@@ -15,7 +15,12 @@ endif()
 option(WZ_BUILD_TESTS "Build tests, benchmarks and validation" ON)
 option(WZ_BUILD_PROBES "Build injection probes (alloc; cuda when CUPTI is found)" ON)
 option(WZ_WERROR "Treat warnings as errors" OFF)
-option(WZ_STATIC_RUNTIME "Statically link libstdc++/libgcc into wz" OFF)
+# MinGW: on by default. Git Bash puts its own libstdc++ first on PATH, and a wz built against another one won't start.
+set(wz_static_default OFF)
+if(MINGW)
+  set(wz_static_default ON)
+endif()
+option(WZ_STATIC_RUNTIME "Statically link libstdc++/libgcc into wz" ${wz_static_default})
 
 # Same layout in the build tree as after install: bin/wz, lib/wz/libwz_*.so
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -60,8 +65,9 @@ add_library(wz_core STATIC
   src/budget.cpp src/clock.cpp src/collect.cpp src/db.cpp src/diff.cpp src/query.cpp src/cli.cpp
   src/mcp/protocol.cpp src/mcp/tools.cpp)
 if(WIN32)
-  target_sources(wz_core PRIVATE src/native_windows.cpp)
-  target_link_libraries(wz_core PRIVATE psapi)
+  target_sources(wz_core PRIVATE src/native_windows.cpp src/observe_windows.cpp src/profile_windows.cpp
+    src/collectors/gpu.cpp src/collectors/energy.cpp)
+  target_link_libraries(wz_core PRIVATE psapi iphlpapi dbghelp)
 elseif(APPLE)
   target_sources(wz_core PRIVATE src/native_macos.cpp)
 else()

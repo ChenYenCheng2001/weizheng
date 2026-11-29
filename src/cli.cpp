@@ -88,6 +88,17 @@ std::vector<std::string> split(const std::string& s) {
   return out;
 }
 
+// Plain words run directly; quotes, &&, pipes etc. mean the caller wrote a shell command, so a shell runs it.
+std::vector<std::string> setup_argv(const std::string& s) {
+#ifndef _WIN32
+  if (s.find_first_of("'\"\\|&;<>$`(){}*?~#\n") != std::string::npos) return {"/bin/sh", "-c", s};
+#endif
+  std::istringstream in(s);
+  std::vector<std::string> out;
+  for (std::string w; in >> w;) out.push_back(w);
+  return out;
+}
+
 void print(const json& j, bool as_json, std::string (*render)(const json&)) {
   if (as_json) std::cout << j.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
   else std::cout << render(j);
@@ -110,11 +121,7 @@ int collect_cmd(Args& a, bool brief = false) {
     else if (a.opt("--timeout", v)) c.timeout_s = number<double>(v, "--timeout");
     else if (a.opt("--interval", v)) c.interval_ms = number<int>(v, "--interval");
     else if (a.opt("--only", v)) c.only = split(v);
-    else if (a.opt("--setup", v)) {  // whitespace-separated argv, no shell (use sh -c '...' for one)
-      std::istringstream in(v);
-      c.setup.clear();
-      for (std::string w; in >> w;) c.setup.push_back(w);
-    }
+    else if (a.opt("--setup", v)) c.setup = setup_argv(v);
     else if (a.opt("--deep", v)) c.deep = split(v);
     else if (a.flag("--deep")) c.deep = {"all"};
     else if (a.flag("--json")) as_json = true;
