@@ -77,7 +77,16 @@ Programs with a known answer, checked in CI.
 | 4 child processes, 0.4 s each | 1.6 s CPU | 1.73 s (includes `cmd.exe`) |
 | sleep 300 ms | no CPU time | 3 ms |
 
-At the released 100 Hz, half a second of CPU gives about 50 samples, and a function's share can be off by more than 10 points. An unchanged program run twice with `--repeat 3` was never reported as better or worse in 24 comparisons; with single runs, 4 of 24 were.
+At the released 100 Hz, half a second of CPU gives about 50 samples, and a function's share can be off by more than 10 points.
+
+**Is a change real?** How often an unchanged program was reported as better or worse, on a busy desktop (wall time varied by 3–13% between runs):
+
+| | single runs | `--repeat 3` | `--repeat 5` |
+|---|---|---|---|
+| Python, 0.1 s | 38 of 48 | 12 of 48 | 2 of 24 |
+| C++, 0.9 s | 4 of 20 | 0 of 20 | 0 of 24 |
+
+The first two columns were measured in alternation with v0.2.0 (38, 18 and 4, 4), which forgot the tick error of CPU times when repeating; `--repeat 5` was measured at another time. An earlier claim here, 0 of 24 with `--repeat 3`, came from a quiet machine and did not hold. Three repetitions are a compromise: enough for the large changes agents look for, not for a change under 30% of a short, noisy program, which 3 repetitions found in 10 of 40 comparisons.
 
 ## Overhead
 

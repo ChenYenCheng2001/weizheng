@@ -179,6 +179,15 @@ static void attribution_and_headline() {
   CHECK(j["headline"][1]["metric"] == "memory.rss.peak" && j["headline"][1]["class"] == "unchanged");
   CHECK(render_change(j["headline"][1]).rfind("same    memory.rss.peak", 0) == 0);
 
+  // Ratios never decide: a faster program with a worse branch miss ratio and IPC is an improvement.
+  synthetic_run(db, "ratio_base", {{"time.wall", 2.0, "ok"}, {"instruction.ipc", 1.2, "ok"},
+                                   {"instruction.branch.miss_ratio", 0.001, "ok"}});
+  synthetic_run(db, "ratio_cand", {{"time.wall", 1.0, "ok"}, {"instruction.ipc", 0.5, "ok"},
+                                   {"instruction.branch.miss_ratio", 0.004, "ok"}});
+  d.a = "ratio_base";
+  d.b = "ratio_cand";
+  CHECK(diff(db, d, Budget::cli())["verdict"] == "improvement");
+
   // A target that does use the GPU keeps severity, expansion and GPU regressions.
   cpu_run("gpu_base", 1.0, 5, 0, 655 * mib);
   cpu_run("gpu_cand", 1.0, 50, 0, 655 * mib);
