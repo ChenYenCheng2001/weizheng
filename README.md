@@ -28,6 +28,8 @@ cmake --build build/native --config Release
 cmake --install build/native --config Release --prefix ./wz-install
 ```
 
+On Windows with MinGW instead of Visual Studio, add `-G Ninja` to the first `cmake` command.
+
 ### Measure and compare
 
 Try `wz collect -- whoami` to verify your setup. Then run both commands from the same project directory. Replace `./app` (`.\app.exe` on Windows) and its arguments with your workload. Build the original version, collect the baseline, then build the changed version and collect the candidate under the same conditions.
@@ -51,28 +53,56 @@ wz collect --label candidate --setup 'make app' --compare baseline -- ./app --in
 
 ### Use with an AI agent
 
-Give an agent with terminal access the exact workload and ask it to run `wz` on the same platform as the program. For example:
+Let the agent measure in the shell it already has, on the same platform as the program. Put this in your project's `AGENTS.md` or `CLAUDE.md`, with your own build and run commands:
 
-> Measure `./app --input sample.json` three times with `wz` and report elapsed time, peak memory, and any missing measurements.
+```text
+Measure with `wz run` in the shell instead of `time`, repeat loops and output comparison.
+Build and measure in one command:
+  make app && wz run --label base --repeat 3 -- ./app --input sample.json
+  make app && wz run --label new --repeat 3 --compare base -- ./app --input sample.json
+Lines starting with `?` are unknowns, not zeros. Details: `wz query new`, `wz diff base new`.
+```
 
-For MCP, configure your client to launch `wz mcp` over stdio. On Windows, point it at `wz.exe` to measure Windows programs. Use the Linux build inside WSL for Linux workloads. Available metrics depend on the platform, and the output explains missing observations.
+MCP is for clients without a shell: in the benchmark below it saved less than `wz run`. Configure your client to launch `wz mcp` over stdio. On Windows, point it at `wz.exe` to measure Windows programs. Use the Linux build inside WSL for Linux workloads. Available metrics depend on the platform, and the output explains missing observations.
 
 To keep measurement cheap, Claude Code can hand it to the `wz-measure` subagent in [.claude/agents/wz-measure.md](.claude/agents/wz-measure.md). It runs on Haiku, measures with `wz run`, and has only Bash and file reading. It cannot edit code or start other agents, and it returns a short verdict. Copy the file into your project's `.claude/agents/`.
+
+### What each platform records
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Time, CPU time, peak memory, full-output comparison | yes | yes | yes |
+| Hot functions | yes, 100 Hz (MinGW symbols, local PDB or exports) | yes, 1 kHz | no |
+| Sampled memory and cores, page faults, processes, threads, network | yes | yes | no |
+| I/O | bytes and operations of the program | also storage-layer bytes | no |
+| NVIDIA GPU memory, utilization, power, energy | yes | yes | no |
+| Hardware counters, heap probe, CUDA tracing | no | yes | no |
+
+Nothing needs administrator rights. Whatever is missing is listed as unknown or unsupported with the reason. On Windows, 32-bit programs are not profiled, and programs under about 10 ms of CPU time have no hot functions.
 
 ### Benchmarks
 
 One host: WSL2 Ubuntu 24.04, 16 logical CPUs, RTX 3060 Ti, GCC 13. Every run is listed; none are left out.
 
-**Agent A/B.** Claude Code runs headless on two optimization tasks, `matmul` (≥ 3× faster, peak memory within +10%) and `hotspot` (≥ 5× faster, identical output). Both arms use the same model and prompt; the only difference is the wz MCP server. Arms are interleaved. An independent judge rebuilds the result, checks the output, and measures speedup and memory. Change of the wz arm relative to the baseline:
+**As released (round 7).** wz installed natively on Windows and on `PATH`; the agent gets the task and nothing else about the experiment, and no personal settings or instructions are loaded. Haiku, n = 5 per cell, all 30 runs passed the judge. Change against an agent without wz (matmul · hotspot):
 
-| Round | Model | n per task | Passed (both arms) | Tool calls | Context tokens | Wall time |
-|---|---|---|---|---|---|---|
-| 2 | Sonnet | 2 | 8/8 | +5% · +9% | −40% · −46% | −39% · −50% |
-| 3 | Sonnet | 3 | 12/12 | +32% · +3% | +4% · −42% | −17% · −55% |
-| 4 | Haiku | 3 | 12/12 | −5% · +32% | −7% · +26% | −40% · −21% |
-| 5 | Haiku | 3 | 12/12 | +27% · +6% | +21% · +8% | −22% · −42% |
+| How the agent uses wz | API requests | Tool calls | Context tokens | Cost | Wall time |
+|---|---|---|---|---|---|
+| `wz run` in the shell, with the snippet above | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
+| MCP server | −24% · −30% | −16% · −8% | −26% · −28% | −40% · −15% | −73% · −51% |
 
-Pairs are matmul · hotspot. Round 1 ran before several fixes and is not shown. In short: every run passed in both arms, and wz shortened the loop in all eight task-rounds. It cut context tokens in four of eight and tool calls in one of eight. A breakdown of the calls explains why: each wz call replaced about one shell call, and the MCP client spent one extra call per run loading the wz tool definitions. `wz run` is aimed at that gap, since it measures inside the shell call the agent already makes. These are small toy tasks (n = 2–3), so read them as indications. Reproduce with `validation/agent/run.sh` (Linux) or `run_wsl.sh` (Windows + WSL), judged by `validation/agent/check.sh`.
+Means of 5 runs; two slow baseline runs stretch the matmul wall time (by median it is −63% and −65%). Measured before the Windows build had hot functions. Reproduce with `validation/agent/run_release.sh`.
+
+**Earlier rounds (agent A/B).** These used wrapper scripts and hints in the prompt, and for Sonnet a personal instruction that sent shell commands to the background in both arms, which inflates the baseline. Treat them as history. Claude Code runs headless on two optimization tasks, `matmul` (≥ 3× faster, peak memory within +10%) and `hotspot` (≥ 5× faster, identical output). Both arms use the same model and prompt; the only difference is the wz MCP server. Arms are interleaved. An independent judge rebuilds the result, checks the output, and measures speedup and memory. Change of the wz arm relative to the baseline:
+
+| Round | Model | n per task | Passed (both arms) | API requests | Tool calls | Context tokens | Wall time |
+|---|---|---|---|---|---|---|---|
+| 2 | Sonnet | 2 | 8/8 | −41% · −45% | +5% · +9% | −40% · −46% | −39% · −50% |
+| 3 | Sonnet | 3 | 12/12 | −3% · −43% | +32% · +3% | +4% · −42% | −17% · −55% |
+| 4 | Haiku | 3 | 12/12 | −10% · +21% | −5% · +32% | −7% · +26% | −40% · −21% |
+| 5 | Haiku | 3 | 12/12 | +13% · +5% | +27% · +6% | +21% · +8% | −22% · −42% |
+
+Pairs are matmul · hotspot. Round 1 ran before several fixes and is not shown. In short: every run passed in both arms, and wz shortened the loop in all eight task-rounds. It cut context tokens in four of eight, API requests in five and tool calls in one. Context follows API requests: 83–89% of it is the same prefix sent again with each request (correlation 0.99 over 52 runs). With Sonnet, wz removed the requests spent waiting for background commands. Haiku spends none on that, so the MCP overhead showed: one step per run to load the wz tool definitions, and edit and measurement never sent in the same request. `wz run` is aimed at that gap, since it measures inside the shell call the agent already makes. These are small toy tasks (n = 2–3), so read them as indications. Reproduce with `validation/agent/run.sh` (Linux) or `run_wsl.sh` (Windows + WSL), judged by `validation/agent/check.sh`.
 
 **Real project check.** The batch simulation of a private game-engine project (C++20, Windows, about 7,000 lines) was measured with the native Windows build, against references that do not use wz. Wall time came to 1.67 s ± 15 ms, against 1.75–1.79 s from bash timing that also includes process start. wz's stdout SHA-256 matched `sha256sum`. wz also showed that 1 and 80 simulated fights both take about 1.7 s, so startup dominates. A light A/B on speeding that simulation up by 1.5× with identical output (Haiku, 50-turn cap, one run stalled and was excluded) had no passing run in either arm. One wz-arm run reached 3.49× but changed the output, and the independent judge rejected it. The task is too hard for that model and turn budget to compare the arms.
 
@@ -94,7 +124,7 @@ Pairs are matmul · hotspot. Round 1 ran before several fixes and is not shown. 
 
 ### 安裝
 
-有發版套件時，從 [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) 下載對應作業系統和 CPU 架構的檔案。解壓後把 `bin` 目錄加到 `PATH`，用 `wz --version` 確認。在 Windows 也可以從解壓目錄執行 `.\bin\wz.exe --version`。要從原始碼建置，請用上方指令。
+有發版套件時，從 [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) 下載對應作業系統和 CPU 架構的檔案。解壓後把 `bin` 目錄加到 `PATH`，用 `wz --version` 確認。在 Windows 也可以從解壓目錄執行 `.\bin\wz.exe --version`。要從原始碼建置，請用上方指令。在 Windows 使用 MinGW（而非 Visual Studio）時，第一個 `cmake` 指令請加上 `-G Ninja`。
 
 ### 量測與比較
 
@@ -119,28 +149,56 @@ wz collect --label candidate --setup 'make app' --compare baseline -- ./app --in
 
 ### 交給 AI agent
 
-把量測指令交給有終端機權限的 agent，請它在目標程式所在的平台執行 `wz`。例如：
+讓 agent 在它原本就有的 shell 裡量測，並在目標程式所在的平台執行。把下面這段放進專案的 `AGENTS.md` 或 `CLAUDE.md`，換成你的建置與執行指令：
 
-> 用 `wz` 量測 `./app --input sample.json` 三次，回報經過時間、記憶體峰值，以及未取得的指標。
+```text
+用 shell 執行 `wz run` 量測，取代 `time`、重複執行的迴圈與輸出比對。
+建置與量測寫在同一個指令：
+  make app && wz run --label base --repeat 3 -- ./app --input sample.json
+  make app && wz run --label new --repeat 3 --compare base -- ./app --input sample.json
+`?` 開頭的行是未知，不是零。細節用 `wz query new`、`wz diff base new` 查。
+```
 
-使用 MCP 時，在 client 設定以 stdio 啟動 `wz mcp`。量測 Windows 程式時，請啟動原生 `wz.exe`。在 WSL 量測 Linux 程式時，請使用 Linux 版。可用的指標依平台而異，結果會說明未取得的指標。
+MCP 適合沒有 shell 的 client：在下方的基準測試裡，它省得比 `wz run` 少。在 client 設定以 stdio 啟動 `wz mcp`。量測 Windows 程式時，請啟動原生 `wz.exe`。在 WSL 量測 Linux 程式時，請使用 Linux 版。可用的指標依平台而異，結果會說明未取得的指標。
 
 想降低量測的用量，可在 Claude Code 把量測交給 [.claude/agents/wz-measure.md](.claude/agents/wz-measure.md) 的 `wz-measure` 子 agent。它使用 Haiku，以 `wz run` 量測，只有 Bash 與讀檔權限，不能改程式，也不能再啟動其他 agent，最後回傳簡短結論。把檔案複製到你專案的 `.claude/agents/` 即可。
+
+### 各平台的量測範圍
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| 耗時、CPU 時間、記憶體峰值、完整輸出比對 | 有 | 有 | 有 |
+| 熱點函式 | 有，100 Hz（MinGW 符號、本機 PDB 或匯出表） | 有，1 kHz | 無 |
+| 記憶體與核心數取樣、page fault、程序、執行緒、網路 | 有 | 有 | 無 |
+| I/O | 程式的位元組數與次數 | 另有儲存層位元組數 | 無 |
+| NVIDIA GPU 記憶體、使用率、功率、能耗 | 有 | 有 | 無 |
+| 硬體計數器、heap 探針、CUDA 追蹤 | 無 | 有 | 無 |
+
+全部不需要系統管理員權限。沒有量到的項目會列為未知或不支援，並附上原因。在 Windows 上，32 位元程式不做熱點取樣；CPU 時間少於約 10 ms 的程式沒有熱點函式。
 
 ### 基準測試
 
 全部在同一台主機上量測：WSL2 Ubuntu 24.04、16 個邏輯 CPU、RTX 3060 Ti、GCC 13。所有試跑都列出，沒有剔除。
 
-**Agent A/B。** 以 headless Claude Code 執行兩個優化任務：`matmul`（至少快 3 倍、記憶體峰值增加不超過 10%）與 `hotspot`（至少快 5 倍、輸出完全相同）。兩組使用相同的模型與提示詞，唯一差別是有沒有 wz MCP server，並交錯執行。由獨立的驗收腳本重新建置、檢查輸出、量測加速與記憶體。下表是 wz 組相對 baseline 的變化：
+**依發版方式使用（第 7 輪）。** 在 Windows 原生安裝 wz 並加入 `PATH`；agent 只拿到任務本身，不載入任何個人設定或指示。Haiku，每格 n = 5，30 次全部通過驗收。相對於沒有 wz 的 agent（matmul · hotspot）：
 
-| 輪次 | 模型 | 每任務 n | 通過（兩組） | 工具呼叫 | Context tokens | 總耗時 |
-|---|---|---|---|---|---|---|
-| 2 | Sonnet | 2 | 8/8 | +5% · +9% | −40% · −46% | −39% · −50% |
-| 3 | Sonnet | 3 | 12/12 | +32% · +3% | +4% · −42% | −17% · −55% |
-| 4 | Haiku | 3 | 12/12 | −5% · +32% | −7% · +26% | −40% · −21% |
-| 5 | Haiku | 3 | 12/12 | +27% · +6% | +21% · +8% | −22% · −42% |
+| agent 使用 wz 的方式 | API 請求 | 工具呼叫 | Context tokens | 費用 | 總耗時 |
+|---|---|---|---|---|---|
+| shell 執行 `wz run`，加上前面的片段 | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
+| MCP server | −24% · −30% | −16% · −8% | −26% · −28% | −40% · −15% | −73% · −51% |
 
-每格依序為 matmul · hotspot。第 1 輪在多項修正之前執行，未列入。總結：兩組每次都通過；8 組任務輪次中，wz 全部縮短了循環時間，4 組降低了 context tokens，只有 1 組減少工具呼叫。拆解呼叫後可以看出原因：每次 wz 呼叫大約只抵掉一次 shell 呼叫，而 MCP client 每次試跑還要多花一次呼叫載入 wz 的工具定義。`wz run` 就是針對這個缺口設計的：它在 agent 原本就會發出的 shell 呼叫裡完成量測。這些是小型練習題，樣本小（n = 2–3），請當作參考。重現方式：Linux 用 `validation/agent/run.sh`，Windows + WSL 用 `run_wsl.sh`，由 `validation/agent/check.sh` 驗收。
+數字是 5 次的平均；baseline 有兩次特別慢，拉大了 matmul 的耗時差距（以中位數計為 −63% 與 −65%）。量測時 Windows 版還沒有熱點函式。重現方式：`validation/agent/run_release.sh`。
+
+**較早的輪次（agent A/B）。** 這些輪次使用包裝腳本與提示詞裡的說明；Sonnet 的兩組還受到一條個人指示影響，把 shell 指令送到背景執行，使 baseline 偏高。請當作歷史紀錄。以 headless Claude Code 執行兩個優化任務：`matmul`（至少快 3 倍、記憶體峰值增加不超過 10%）與 `hotspot`（至少快 5 倍、輸出完全相同）。兩組使用相同的模型與提示詞，唯一差別是有沒有 wz MCP server，並交錯執行。由獨立的驗收腳本重新建置、檢查輸出、量測加速與記憶體。下表是 wz 組相對 baseline 的變化：
+
+| 輪次 | 模型 | 每任務 n | 通過（兩組） | API 請求 | 工具呼叫 | Context tokens | 總耗時 |
+|---|---|---|---|---|---|---|---|
+| 2 | Sonnet | 2 | 8/8 | −41% · −45% | +5% · +9% | −40% · −46% | −39% · −50% |
+| 3 | Sonnet | 3 | 12/12 | −3% · −43% | +32% · +3% | +4% · −42% | −17% · −55% |
+| 4 | Haiku | 3 | 12/12 | −10% · +21% | −5% · +32% | −7% · +26% | −40% · −21% |
+| 5 | Haiku | 3 | 12/12 | +13% · +5% | +27% · +6% | +21% · +8% | −22% · −42% |
+
+每格依序為 matmul · hotspot。第 1 輪在多項修正之前執行，未列入。總結：兩組每次都通過；8 組任務輪次中，wz 全部縮短了循環時間，4 組降低了 context tokens，5 組減少 API 請求，只有 1 組減少工具呼叫。Context 取決於 API 請求數：83–89% 是每次請求都重送的相同前綴（52 次試跑的相關係數為 0.99）。在 Sonnet 上，wz 省下了等待背景指令的請求；Haiku 本來就沒有這項花費，於是看得到 MCP 的額外成本：每次試跑多一步載入 wz 的工具定義，而且修改程式與量測從未放在同一個請求。`wz run` 就是針對這個缺口設計的：它在 agent 原本就會發出的 shell 呼叫裡完成量測。這些是小型練習題，樣本小（n = 2–3），請當作參考。重現方式：Linux 用 `validation/agent/run.sh`，Windows + WSL 用 `run_wsl.sh`，由 `validation/agent/check.sh` 驗收。
 
 **真實專案驗證。** 以 Windows 原生版量測一個私人遊戲引擎專案（C++20、Windows、約 7,000 行）的批次模擬，並對照不使用 wz 的參考值。wz 量到 1.67 s ± 15 ms，bash 計時（含啟動程序的時間）為 1.75–1.79 s；wz 記錄的輸出 SHA-256 與 `sha256sum` 一致。wz 也顯示模擬 1 場與 80 場都約 1.7 s，表示時間幾乎都花在啟動。另做了一輪輕量 A/B：把這個模擬加速 1.5 倍且輸出不變（Haiku、上限 50 回合，1 次停頓未計入），兩組都沒有通過。有一次 wz 組做到 3.49 倍，但改變了輸出，被獨立驗收腳本判為失敗。這題對該模型和回合上限來說太難，無法比較兩組。
 

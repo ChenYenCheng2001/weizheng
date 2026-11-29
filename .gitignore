@@ -2,3 +2,5 @@
 /dist/
 /.cache/
 compile_commands.json
+# Raw agent transcripts behind validation CSVs: local evidence, contains machine paths
+*.transcripts/
