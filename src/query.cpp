@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <ctime>
 #include <map>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 
@@ -248,6 +249,19 @@ json summary(const Db& db, int64_t run, const Budget& b) {
                     "as the kernel reports them",
                     (e.f64(0) - 1.0) * 100);
       j["warnings"] = json::array({w});
+    }
+  }
+  if (const Samples samples = load_samples(db, run); samples.count("time.wall") && samples.at("time.wall").size() >= 3) {
+    const auto& v = samples.at("time.wall");
+    const double mean = std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
+    double ss = 0;
+    for (double x : v) ss += (x - mean) * (x - mean);
+    const double spread = mean > 0 ? std::sqrt(ss / static_cast<double>(v.size() - 1)) / mean : 0;
+    if (spread >= 0.1) {
+      char w[120];
+      std::snprintf(w, sizeof w, "wall time varies by %.0f%% between repetitions: small changes cannot be seen", spread * 100);
+      if (!j.contains("warnings")) j["warnings"] = json::array();
+      j["warnings"].push_back(w);
     }
   }
   if (!worst.empty()) {
@@ -512,6 +526,20 @@ bool target_uses_gpu(const std::vector<MetricRow>& rows) {
     if (!known && r.metric == "gpu.memory.used.delta_max" && *r.value >= kContextBytes) return true;
   }
   return false;
+}
+
+Samples load_samples(const Db& db, int64_t run) {
+  Stmt s = db.prepare("SELECT conditions FROM runs WHERE id=?1");
+  s.bind(1, run);
+  Samples out;
+  if (!s.step()) return out;
+  const json cond = parse_or_empty(s.text(0));
+  if (const auto it = cond.find("samples"); it != cond.end() && it->is_object())
+    for (const auto& [metric, values] : it->items())
+      if (values.is_array())
+        for (const auto& v : values)
+          if (v.is_number()) out[metric].push_back(v.get<double>());
+  return out;
 }
 
 std::vector<MetricRow> load_metrics(const Db& db, int64_t run, std::string_view prefix) {

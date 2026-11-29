@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -27,7 +28,7 @@ struct CollectArgs {
   std::string cwd, label;
   double timeout_s = 0;              // per repetition, 0 = budget default
   int interval_ms = 100;
-  int repeat = 1;
+  int repeat = 1;                    // 0 = auto: as many as the decision needs (stats.hpp)
   std::vector<std::string> deep;     // deep collectors to enable ("all" = every one)
   std::vector<std::string> only;     // restrict shallow collectors (empty = all)
   std::string compare;               // run selector, or "same" = last run of this command: also return the diff
@@ -80,6 +81,9 @@ std::vector<MetricRow> load_metrics(const Db& db, int64_t run, std::string_view 
 // Device-wide GPU readings include other processes: they describe the target only if it uses the GPU itself.
 bool target_uses_gpu(const std::vector<MetricRow>& rows);
 std::string render_change(const json& change);  // one diff line
+// Values of each repetition, for the metrics that decide. Empty for runs recorded before 0.4.
+using Samples = std::map<std::string, std::vector<double>>;
+Samples load_samples(const Db& db, int64_t run);
 json run_header(const Db& db, int64_t run);
 
 }  // namespace wz

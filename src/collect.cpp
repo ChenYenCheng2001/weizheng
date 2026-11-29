@@ -26,6 +26,7 @@
 #include "clock.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
+#include "stats.hpp"
 #include "types.hpp"
 #ifdef __linux__
 #include "collectors/collector.hpp"
@@ -712,7 +713,8 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   }
   const double timeout = a.timeout_s > 0 ? clamp_noted(a.timeout_s, 0.001, b.max_seconds, "timeout_s", notes)
                                          : b.max_seconds;
-  const int repeat = static_cast<int>(clamp_noted(a.repeat, 1, b.max_repeat, "repeat", notes));
+  const bool automatic = a.repeat == 0;
+  const int repeat = automatic ? b.max_repeat : static_cast<int>(clamp_noted(a.repeat, 1, b.max_repeat, "repeat", notes));
   const int interval_ms = static_cast<int>(clamp_noted(a.interval_ms, b.min_interval_ms, 60'000, "interval_ms", notes));
   std::error_code ec;
   const auto cwd = fs::absolute(a.cwd.empty() ? fs::current_path()
@@ -744,6 +746,8 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   ins.run();
   const int64_t run = db.last_id();
 
+  Samples samples;
+  double seconds = 0;
   std::vector<Rep> reps;
   json rep_info = json::array();
   for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
@@ -753,7 +757,13 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
                         {"term_signal", opt_json(r.term_signal)},
                         {"wall_s", static_cast<double>(r.wall_ns) / 1e9}});
     if (r.status == "error" || r.status == "interrupted") break;
+    for (const auto& m : r.out.metrics)
+      if (m.node == run_node() && m.value && std::find(std::begin(kDeciding), std::end(kDeciding), m.metric) != std::end(kDeciding))
+        samples[m.metric].push_back(*m.value);
+    seconds += static_cast<double>(r.wall_ns) / 1e9;
+    if (automatic && (r.status != "ok" || enough(reps.size(), seconds))) break;
   }
+  std::erase_if(samples, [&](const auto& s) { return s.second.size() != reps.size(); });  // all repetitions or none
   const Rep& last = reps.back();
   std::string status = "ok";
   for (const Rep& r : reps)
@@ -776,13 +786,14 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   Output out = merge(reps);
   const std::size_t dropped = cap_events(out.events, b.max_events);
 
-  json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", repeat},
+  json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", reps.size()},
                {"collectors", collectors},   {"user_space_only", true},  {"repetitions", rep_info},
                {"events_from_repetition", reps.size()}, {"events_dropped", dropped},
                {"no_new_privs", b.no_new_privs},         {"notes", notes}};
 #ifndef __linux__
   cond["no_new_privs"] = false;
 #endif
+  cond["samples"] = samples;
   if (!error.empty()) cond["error"] = error;
   if (!setup_info.is_null()) cond["setup"] = setup_info;
 
@@ -857,7 +868,7 @@ std::string render_collect_brief(const json& j) {
     s += "? " + std::to_string(hidden_unknowns) + " more unknown line(s): wz query " +
          std::to_string(j["run"].get<int64_t>()) + "\n";
   if (!j.contains("diff")) return s;
-  // Time and memory first, changed or not; then every regression (up to 5). Other improvements stay one diff away.
+  // What decides first, changed or not; then what else got worse (up to 3). The rest stays one diff away.
   const json& df = j["diff"];
   std::string rows;
   std::set<std::string> shown;
@@ -868,7 +879,7 @@ std::string render_collect_brief(const json& j) {
   int worse = 0, hidden = 0;
   for (const auto& c : df["changes"]) {
     if (c["node"] == "run" && shown.count(c["metric"].get<std::string>())) continue;
-    if (c["class"] == "worse" && worse++ < 5) rows += render_change(c);
+    if (c["class"] == "worse" && worse++ < 3) rows += render_change(c);
     else if (c["class"] != "changed") ++hidden;
   }
   std::istringstream d(render_diff(df));
@@ -877,8 +888,6 @@ std::string render_collect_brief(const json& j) {
     if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0)
       s += line + "\n";
   }
-  if (df["verdict"] != "no significant change" && std::min(df["a"].value("repeat", 1), df["b"].value("repeat", 1)) == 1)
-    s += "note: compares single runs; --repeat 3 on both separates change from noise\n";
   if (hidden)
     s += "... " + std::to_string(hidden) + " more change(s): wz diff " + std::to_string(df["a"]["id"].get<int64_t>()) +
          " " + std::to_string(df["b"]["id"].get<int64_t>()) + "\n";

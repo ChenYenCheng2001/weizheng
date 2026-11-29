@@ -51,7 +51,7 @@ json mcp_tool_list() {
                               {"description", "run to diff against in the same call (e.g. 'baseline'); "
                                               "includes whether stdout is byte-identical"}}},
                  {"cwd", {{"type", "string"}}},
-                 {"repeat", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10}, {"description", "mean ± stddev"}}},
+                 {"repeat", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10}, {"description", "repetitions; 0 = automatic, 10"}}},
                  {"timeout_s", {{"type", "number"}, {"description", "per repetition, max 600"}}},
                  {"interval_ms", {{"type", "integer"}, {"minimum", 20}, {"description", "sampling interval, default 100"}}},
                  {"deep", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"alloc", "cuda", "all"}}}},

@@ -5,7 +5,8 @@
 | Command | What it does |
 |---|---|
 | `wz run -- ./app` | Measure, and compare with the last run of the same command in the same folder |
-| `wz run --repeat 3 -- ./app` | The same with mean ± spread, so that noise is not taken for a change |
+| `wz run --repeat auto -- ./app` | As many repetitions as a decision needs, so that noise is not taken for a change |
+| `wz run --repeat 20 -- ./app` | Exactly 20 repetitions |
 | `wz run --label old -- ./app` | Name a run; later `--compare old` compares with it |
 | `wz query last` | Everything recorded for the last run |
 | `wz query last --node function` | Hot functions |
@@ -15,7 +16,9 @@
 
 - **Any command works:** programs, `npm test`, `python job.py`, scripts. `wz` starts what your shell would. For pipes and `&&`, use `wz run -- sh -c '...'`.
 - **The exit code is the program's**, so `wz run` can replace `time` in a script.
-- **A `trade-off` verdict** means something got better and something got worse. The worse lines come first.
+- **Verdicts** are about wall time, CPU time and peak memory of the program, and nothing else. Other changes are listed with a `*`. `trade-off` means one of them got better and another worse.
+- **A change counts** as asv decides it: the medians differ by a factor of 1.1 (about 10%) and the Mann-Whitney U test gives p < 0.002. Each line shows `p` and the repetitions of both runs; `~` means no difference beyond noise, `few` that there were too few repetitions to tell.
+- **`--repeat auto`** takes 10 repetitions (7 when they exceed 20 s, 30 s at most). A command slower than about 4 s gets too few to tell, and the verdict says so.
 - **Lines starting with `?` are unknown**, with the reason and, after `->`, where the observation could come from. They are never zero.
 - **Where runs are kept:** `.wz/wz.db` in an existing `.wz` folder above you, else in the repository root. Git ignores it.
 

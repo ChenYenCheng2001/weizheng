@@ -1,5 +1,6 @@
 // CLI front end: argv -> CollectArgs/QueryArgs/DiffArgs -> the shared core -> text or JSON.
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <iostream>
@@ -18,7 +19,8 @@ const char* const kUsage =
     "  wz collect [opts] -- CMD [ARGS...]   run CMD under observation, store one run\n"
     "  wz run [opts] -- CMD [ARGS...]       same, brief report: drop-in for `time` (exit code passes through);\n"
     "                                       compares with the last run of the same command\n"
-    "      --label L  --compare RUN (also diff against RUN)  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
+    "      --label L  --compare RUN (also diff against RUN)  --repeat N|auto  --timeout S  --interval MS  --cwd DIR\n"
+    "      --repeat auto                 10 repetitions (7 when they exceed 20 s, 30 s at most)\n"
     "      --setup 'CMD ARGS'            run once before measuring, unobserved (e.g. a build)\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
     "      --only cpu,memory,profile,... restrict shallow collectors (profile = hot functions)\n"
@@ -118,7 +120,7 @@ int collect_cmd(Args& a, bool brief = false) {
     if (a.peek().rfind("--", 0) != 0) break;
     if (a.opt("--db", db) || a.opt("--label", c.label) || a.opt("--cwd", c.cwd) || a.opt("--compare", c.compare))
       continue;
-    if (a.opt("--repeat", v)) c.repeat = number<int>(v, "--repeat");
+    if (a.opt("--repeat", v)) c.repeat = v == "auto" ? 0 : std::max(1, number<int>(v, "--repeat"));
     else if (a.opt("--timeout", v)) c.timeout_s = number<double>(v, "--timeout");
     else if (a.opt("--interval", v)) c.interval_ms = number<int>(v, "--interval");
     else if (a.opt("--only", v)) c.only = split(v);

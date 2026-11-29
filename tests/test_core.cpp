@@ -14,6 +14,7 @@
 #include "collectors/collector.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
+#include "stats.hpp"
 #include "schema_sql.hpp"
 
 using namespace wz;
@@ -207,7 +208,59 @@ static void attribution_and_headline() {
   CHECK(g["expanded"]["group"] == "gpu");
   d.a = "gpu_base";
   d.b = "gpu_cand";
-  CHECK(diff(db, d, Budget::cli())["verdict"] == "regression");  // energy.gpu
+  j = diff(db, d, Budget::cli());  // energy.gpu is worse: listed, but only time, CPU and memory decide
+  CHECK(j["verdict"] == "no significant change" && j["listed"] == 1);
+  CHECK(render_diff(j).find("worse*") != std::string::npos);
+}
+
+static void statistics() {
+  const std::vector<double> a{1, 2, 3, 4, 5}, b{6, 7, 8, 9, 10};
+  auto near = [](double x, double y) { return std::fabs(x - y) < 1e-6; };
+  CHECK(near(mann_whitney(a, b), 2.0 / 252));           // complete separation, exact
+  CHECK(near(mann_whitney({1, 2, 3}, {4, 5, 6}), 0.1));  // three against three can never reach 0.05
+  CHECK(near(mann_whitney({1, 4, 6}, {2, 3, 5}), 1.0));
+  CHECK(near(mann_whitney({1, 2, 3, 7}, {4, 5, 6, 8}), 14.0 / 70));  // U = 3, as in printed tables
+  CHECK(mann_whitney({5, 5, 5, 5}, {5, 5, 5, 5}) == 1);  // nothing but ties
+  CHECK(near(smallest_p(5, 5), 2.0 / 252) && near(smallest_p(5, 10), 2.0 / 3003));
+  CHECK(median({3, 1, 2}) == 2 && median({4, 1, 2, 3}) == 2.5);
+  CHECK(!compare({1, 2, 3}, {10, 11, 12}, 0.05).possible);
+  std::vector<double> ten, far, near10;
+  for (int i = 0; i < 10; ++i) {
+    ten.push_back(100 + i);
+    far.push_back(160 + i);
+    near10.push_back(108 + i);  // apart, but by 8%
+  }
+  CHECK(near(mann_whitney(ten, far), 2 / 184756.0));
+  CHECK(compare(ten, far, 0.05).clear && compare(far, ten, 0.05).clear);
+  CHECK(!compare(ten, near10, 0.05).clear && mann_whitney(ten, near10) < 0.002);
+  CHECK(!compare(ten, far, 0.80).clear);                        // a stricter threshold than 1.1 counts
+  CHECK(compare(a, {60, 61, 62, 63, 64}, 0.05).p > 0.002);      // five against five cannot reach it
+  CHECK(!compare(a, {60, 61, 62, 63, 64}, 0.05).possible && smallest_p(7, 7) < kAlpha && smallest_p(6, 6) >= kAlpha);
+  CHECK(mann_whitney({1, 1, 1, 2}, {1, 1, 2, 2}) > 0.5);        // ties never make it more significant
+  CHECK(!enough(4, 4) && !enough(9, 4) && enough(10, 0.1) && enough(7, 20) && !enough(6, 20) && enough(1, 31) && !enough(4, 29));
+}
+
+static void repeat_auto() {
+  Db db(temp_db());
+  CollectArgs c;
+  c.command = {"true"};
+  c.only = {"cpu", "memory"};
+  c.repeat = 0;
+  const json first = collect(db, c, Budget::cli());
+  CHECK(first["repeat"] == 10);
+  CHECK(load_samples(db, first["run"]).at("time.wall").size() == first["repeat"].get<std::size_t>());
+  c.compare = "same";
+  const json again = collect(db, c, Budget::cli());
+  const int n = again["repeat"];
+  CHECK(n >= 5 && n <= 10);
+  CHECK(again["diff"]["headline"][0]["n"][1] == n && again["diff"]["headline"][0].contains("p"));
+  c.repeat = 1;
+  const json single = collect(db, c, Budget::cli());
+  CHECK(single["diff"]["verdict"] != "improvement" && single["diff"]["verdict"] != "regression");  // 1 against many: no verdict
+  CollectArgs x;
+  x.command = {"false"};
+  x.repeat = 0;
+  CHECK(collect(db, x, Budget::cli())["repeat"] == 1);  // a failing program is not repeated
 }
 
 static void formatting_and_budget() {
@@ -348,6 +401,8 @@ int main() {
       {"db_migration_and_defs", db_migration_and_defs},
       {"selectors_and_diff", selectors_and_diff},
       {"attribution_and_headline", attribution_and_headline},
+      {"statistics", statistics},
+      {"repeat_auto", repeat_auto},
       {"formatting_and_budget", formatting_and_budget},
       {"collect_explicit_unknowns", collect_explicit_unknowns},
       {"collect_errors_and_timeout", collect_errors_and_timeout},

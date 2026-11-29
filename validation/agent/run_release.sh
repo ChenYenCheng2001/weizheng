@@ -5,7 +5,7 @@
 #   wzrun     wz on PATH; the project's CLAUDE.md holds agent/wz.md, the text the installer gives the agent
 #   wz        wz on PATH; the project's .mcp.json launches `wz mcp`, as GUIDE.md says
 # The prompt is the task alone, the same for every arm. Nothing personal reaches the agent: no user settings or
-# plugins, no ~/.claude/CLAUDE.md, no auto memory, no CLAUDE_* variables of a parent session. Workspaces go in
+# plugins, no ~/.claude/CLAUDE.md or rules (an installed wz.md would reach the baseline), no auto memory, no CLAUDE_* variables of a parent session. Workspaces go in
 # WORK_DIR, which Claude Code must already trust, or it will not read the project's CLAUDE.md.
 # Arms are interleaved and their order rotates per trial. Costs real API usage; run deliberately.
 # Stops at MAX_COST dollars (default 0.60) or when a run gets no reply.
@@ -25,7 +25,7 @@ clean=(-u CLAUDECODE)
 while IFS='=' read -r k _; do
   case $k in CLAUDE_CODE_OAUTH_TOKEN) ;; CLAUDE*) clean+=(-u "$k") ;; esac
 done < <(env)
-settings="{\"claudeMdExcludes\":[\"$(native "$HOME/.claude/CLAUDE.md")\"]}"
+settings="{\"claudeMdExcludes\":[\"$(native "$HOME/.claude/CLAUDE.md")\",\"$(native "$HOME/.claude")/rules/**\"]}"
 header=task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write,output_tokens,tool_calls,wz_calls,turns,cost_usd,duration_s,api_requests
 [[ -f $csv ]] || echo "$header" >"$csv"
 [[ $(head -n 1 "$csv" | tr -d '\r') == "$header" ]] || { echo "$csv has other columns; use a new file"; exit 2; }
@@ -55,8 +55,9 @@ one() {  # task arm trial
   dur=$(($(date +%s) - start))
   cp "$ws/.transcript.jsonl" "$archive/$task-$arm-${ws##*.}.jsonl"
   read -r usage requests <<<"$("$py" "$here/transcript.py" "$(native "$ws/.transcript.jsonl")" | tr -d '\r')"
-  if [[ ${requests:-0} == 0 ]]; then
-    echo "$task/$arm #$trial: no reply (usage limit or login?), stopping"
+  # A run cut off by the usage limit is not a result: no row, and the round stops here.
+  if [[ ${requests:-0} == 0 ]] || grep -q '"usage_limit_reached"' "$ws/.transcript.jsonl"; then
+    echo "$task/$arm #$trial: cut off (usage limit or login?), stopping; no row written"
     tail -c 300 "$ws/.transcript.jsonl" "$ws/.stderr"
     exit 3
   fi

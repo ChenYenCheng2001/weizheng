@@ -9,6 +9,7 @@
 
 #include "metrics.hpp"
 #include "ops.hpp"
+#include "stats.hpp"
 
 namespace wz {
 namespace {
@@ -52,7 +53,7 @@ json context_diff(const Db& db, int64_t a, int64_t b) {
   if (ra[0] != rb[0]) out.push_back("command differs");
   for (const char* k : {"host", "os", "cpu", "gpus", "nvidia_driver", "wz_version", "virt"})
     if (ra[1].value(k, json()) != rb[1].value(k, json())) out.push_back(std::string("env.") + k + " differs");
-  for (const char* k : {"interval_ms", "repeat", "collectors"})
+  for (const char* k : {"interval_ms", "collectors"})
     if (ra[2].value(k, json()) != rb[2].value(k, json())) out.push_back(std::string("conditions.") + k + " differs");
   return out;
 }
@@ -95,10 +96,10 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
   for (auto& [k, v] : B) keys.insert(k);
 
   const bool gpu_attributed = target_uses_gpu(rows_a) || target_uses_gpu(rows_b);
-  constexpr std::string_view kHeadline[] = {"time.wall", "time.cpu", "memory.rss.peak"};
-  std::map<std::string, json> by_metric;  // headline metrics, kept even when unchanged
+  const Samples samples_a = load_samples(db, ra), samples_b = load_samples(db, rb);
+  std::map<std::string, json> by_metric;  // deciding metrics, kept even when unchanged
   json changes = json::array(), unknown = json::array(), missing = json::array();
-  int better = 0, worse = 0, unchanged = 0;
+  int better = 0, worse = 0, unchanged = 0, listed = 0, too_few = 0;
   for (const Key& k : keys) {
     const MetricDef* d = find_metric(k.metric);
     if (!d) continue;
@@ -120,13 +121,19 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
                            {"reason", a->status != "ok" ? a->reason : b->reason}});
       continue;
     }
-    const double va = *a->value, vb = *b->value, delta = vb - va;
+    const bool decides = args.node.empty() && k.kind == "run" &&
+                         std::find(std::begin(kDeciding), std::end(kDeciding), k.metric) != std::end(kDeciding);
+    const auto xa = samples_a.find(k.metric), xb = samples_b.find(k.metric);
+    const bool sampled = decides && xa != samples_a.end() && xb != samples_b.end();
+    const Evidence e = sampled ? compare(xa->second, xb->second, args.threshold) : Evidence{};
+    const double va = sampled ? e.a : *a->value, vb = sampled ? e.b : *b->value, delta = vb - va;
     const std::optional<double> rel = va != 0 ? std::optional(delta / std::fabs(va)) : std::nullopt;
-    const double sigma = std::sqrt(std::pow(a->error.value_or(0), 2) + std::pow(b->error.value_or(0), 2));
+    const double sigma = sampled ? 0 : std::sqrt(std::pow(a->error.value_or(0), 2) + std::pow(b->error.value_or(0), 2));
     const bool floor_ok = std::max(std::fabs(va), std::fabs(vb)) >= floor_for(*d);
-    const bool significant = floor_ok && std::fabs(delta) > 2 * sigma &&
-                             (rel ? std::fabs(*rel) >= args.threshold : delta != 0);
-    std::string cls = "unchanged";
+    const bool significant = floor_ok && (sampled ? e.clear
+                                                  : std::fabs(delta) > 2 * sigma &&
+                                                        (rel ? std::fabs(*rel) >= args.threshold : delta != 0));
+    std::string cls = sampled && floor_ok && !e.possible ? "few" : "unchanged";
     if (significant) {
       // Metrics not attributable to the target (system-wide, unused GPU): reported, never part of the verdict.
       if (d->dir == Direction::None || d->type == Type::Info || d->scope == "system" ||
@@ -134,22 +141,26 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
         cls = "changed";
       else cls = ((delta < 0) == (d->dir == Direction::Lower)) ? "better" : "worse";
     }
-    if (cls == "better") ++better;
-    if (cls == "worse") ++worse;
+    if (cls == "better" || cls == "worse") ++(!decides ? listed : cls == "better" ? better : worse);
     if (cls == "unchanged") ++unchanged;
+    if (cls == "few") ++too_few;
     json c = {{"metric", k.metric}, {"node", node}, {"unit", d->unit}, {"a", va}, {"b", vb}, {"delta", delta},
-              {"rel", opt_json(rel)}, {"class", cls}};
+              {"rel", opt_json(rel)}, {"class", cls}, {"decides", decides}};
+    if (sampled) {
+      c["p"] = e.p;
+      c["n"] = {xa->second.size(), xb->second.size()};
+    }
     if (node != "run") c["node_name"] = node_name;
     if (sigma > 0) c["sigma"] = sigma;
-    if (k.kind == "run") by_metric[k.metric] = c;
+    if (decides && (va != 0 || vb != 0)) by_metric[k.metric] = c;
     if (significant || args.all) changes.push_back(c);
   }
   json headline = json::array();
-  for (auto h : kHeadline)
+  for (auto h : kDeciding)
     if (auto it = by_metric.find(std::string(h)); it != by_metric.end()) headline.push_back(it->second);
   auto rank = [](const json& c) {
     const std::string cls = c["class"];
-    return cls == "worse" ? 0 : cls == "better" ? 1 : cls == "changed" ? 2 : 3;
+    return (c["decides"].get<bool>() ? 0 : 10) + (cls == "worse" ? 0 : cls == "better" ? 1 : cls == "changed" ? 2 : 3);
   };
   std::stable_sort(changes.begin(), changes.end(), [&](const json& x, const json& y) {
     if (rank(x) != rank(y)) return rank(x) < rank(y);
@@ -159,16 +170,18 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
   const auto limit = static_cast<std::size_t>(std::min(args.node.empty() ? budget.max_rows : args.top, budget.max_rows));
   const std::size_t total = changes.size();
   if (changes.size() > limit) changes.erase(changes.begin() + static_cast<std::ptrdiff_t>(limit), changes.end());
-  std::string verdict = better && worse ? "trade-off" : worse ? "regression" : better ? "improvement" : "no significant change";
+  std::string verdict = better && worse ? "trade-off" : worse ? "regression" : better ? "improvement"
+                        : too_few       ? "too few repetitions" : "no significant change";
   return {{"view", "diff"},          {"a", run_header(db, ra)}, {"b", run_header(db, rb)},
           {"node_kind", args.node},  {"threshold", args.threshold}, {"changes", changes},
           {"headline", headline},    {"changes_total", total},  {"better", better},        {"worse", worse},
-          {"unchanged", unchanged},  {"unknown", unknown},      {"missing", missing},
+          {"unchanged", unchanged},  {"listed", listed},        {"unknown", unknown},      {"missing", missing},
           {"verdict", verdict},      {"context", context_diff(db, ra, rb)}, {"output", output_diff(db, ra, rb)}};
 }
 
 std::string render_change(const json& c) {
-  std::string s = c["class"] == "unchanged" ? "same" : c["class"].get<std::string>();
+  std::string s = c["class"] == "unchanged" ? (c.contains("p") ? "~" : "same") : c["class"].get<std::string>();
+  if (!c["decides"].get<bool>() && (s == "better" || s == "worse")) s += "*";  // listed, does not decide
   s.resize(8, ' ');
   if (c.contains("node_name")) {  // device "gpu:0" -> "gpu0"; other nodes by name
     std::string n = c["node"].get<std::string>();
@@ -184,6 +197,10 @@ std::string render_change(const json& c) {
   else std::snprintf(b, sizeof b, " (%+.3g%%)", c["rel"].get<double>() * 100);
   s += b;
   if (c.contains("sigma")) s += " ±" + fmt_value(c["sigma"].get<double>(), unit);
+  if (c.contains("p")) {
+    std::snprintf(b, sizeof b, " p=%.3f n=%d+%d", c["p"].get<double>(), c["n"][0].get<int>(), c["n"][1].get<int>());
+    s += b;
+  }
   return s + "\n";
 }
 
@@ -202,10 +219,14 @@ std::string render_diff(const json& j) {
     s += std::string(m["only_in"] == "a" ? "gone    " : "new     ") + m["node_name"].get<std::string>() + ": " +
          m["metric"].get<std::string>() + " " + fmt_value(m["value"].get<double>(), m["unit"].get<std::string>()) + "\n";
   char t[32];
-  std::snprintf(t, sizeof t, "%.3g", j["threshold"].get<double>() * 100);
+  bool by_test = false;  // deciding metrics compared by repetitions use asv's factor
+  for (const auto& h : j["headline"]) by_test = by_test || h.contains("p");
+  std::snprintf(t, sizeof t, "%.3g", (by_test ? std::max(j["threshold"].get<double>(), kFactor - 1) : j["threshold"].get<double>()) * 100);
   s += "verdict: " + j["verdict"].get<std::string>() + " (" + std::to_string(j["better"].get<int>()) + " better, " +
-       std::to_string(j["worse"].get<int>()) + " worse; " + std::to_string(j["unchanged"].get<int>()) +
-       " unchanged within ±" + t + "% or noise)\n";
+       std::to_string(j["worse"].get<int>()) + " worse of " + std::to_string(j["headline"].size()) +
+       " that decide, by at least " + t + "%; " + std::to_string(j["listed"].get<int>()) + " other changes* listed)";
+  if (j["verdict"] == "too few repetitions") s += " -> --repeat auto on both";
+  s += "\n";
   // Observation-state changes, grouped by (a, b, reason); many ids collapse to per-group counts.
   std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> states;
   for (const auto& u : j["unknown"])
