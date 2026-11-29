@@ -2,8 +2,10 @@
 // Native collectors observe a target process tree and return an Output.
 // They never touch the database; collect.cpp owns persistence.
 
+#ifndef _WIN32
 #include <sys/resource.h>
 #include <sys/types.h>
+#endif
 
 #include <cstdint>
 #include <fstream>
@@ -19,6 +21,10 @@
 #include "../types.hpp"
 
 namespace wz {
+
+#ifdef _WIN32
+using pid_t = int;
+#endif
 
 struct Proc {
   pid_t pid = 0;
@@ -36,7 +42,9 @@ struct Context {
   std::size_t max_nodes = 100;  // per node kind
   bool final = false;           // final sample: root is a zombie, descendants may be orphans
   int64_t wall_ns = 0;          // valid in finish()
+#ifndef _WIN32
   struct rusage ru {};          // valid in finish(): root + descendants it reaped
+#endif
   // /proc/self/io around wait4(): reaping folds the child's I/O accounting into ours.
   // [0],[1]: two back-to-back reads (cost of one read), [2]: before reap, [3]: after reap.
   std::string self_io[4];

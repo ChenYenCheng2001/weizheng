@@ -1,24 +1,35 @@
 # weizheng (`wz`)
 
-**A mirror for coding agents.**
+**A mirror for coding agents.** Put `wz run --` in front of a command. You get its time, memory, hot functions and output, and what changed since the last time you ran it.
 
-weizheng (`wz`) is a lightweight, native performance observer designed for AI-assisted software optimization.
+[繁體中文](README.zh-TW.md) · [Benchmarks](BENCHMARKS.md)
 
-It unifies CPU, GPU, memory, I/O, energy, and instruction-level observations into a single queryable database, reducing the need for agents to invoke and interpret multiple profiling tools.
+```console
+$ g++ -O2 -o scan scan.cpp && wz run --repeat 3 -- ./scan        # before
+time         wall 904 ms ±2.96 ms · cpu 897 ms ±2.9 ms
+memory 0%    rss.peak 9.17 MiB ±342 KiB
+hot          94% memcpy · 2% main · 2% memcmp
 
-Measure. Query. Optimize. Compare. Repeat.
+$ g++ -O2 -o scan scan.cpp && wz run --repeat 3 -- ./scan        # after one edit
+better  time.wall 904 ms -> 12.9 ms (-98.6%)
+better  time.cpu 897 ms -> 14.5 ms (-98.4%)
+same    memory.rss.peak 9.17 MiB -> 9.03 MiB (-1.55%)
+verdict: improvement (5 better, 0 worse; 14 unchanged within ±5% or noise)
+stdout: identical (63 B, sha256 a8d5449cfc7d)
+```
 
-No LLM. No analysis engine. Just traceable performance facts.
+Real output, shortened. No LLM, no configuration, no administrator rights: native collectors and one SQLite file per project.
 
-[English](#english) · [繁體中文](#繁體中文)
+## Install
 
-## English
+1. Download the archive for Windows or Linux (x86-64) from [Releases](https://github.com/ChenYenCheng2001/weizheng/releases).
+2. Extract it and add its `bin` folder to your `PATH`.
+3. Run `wz --version`.
 
-### Install
+<details>
+<summary>Build from source (macOS, other architectures)</summary>
 
-Download the archive for your OS and architecture from [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) when available. Extract it, add its `bin` directory to your `PATH`, and run `wz --version`. On Windows, you can also run `.\bin\wz.exe --version` from the extracted folder.
-
-To build from source, use CMake 3.24+ and a C++20 compiler:
+Needs CMake 3.24+ and a C++20 compiler.
 
 ```bash
 git clone https://github.com/ChenYenCheng2001/weizheng.git
@@ -28,64 +39,70 @@ cmake --build build/native --config Release
 cmake --install build/native --config Release --prefix ./wz-install
 ```
 
-### Measure and compare
+On Windows with MinGW instead of Visual Studio, add `-G Ninja` to the first `cmake` command.
 
-Try `wz collect -- whoami` to verify your setup. Then run both commands from the same project directory. Replace `./app` (`.\app.exe` on Windows) and its arguments with your workload. Build the original version, collect the baseline, then build the changed version and collect the candidate under the same conditions.
+</details>
 
-```bash
-wz collect --label baseline --repeat 3 -- ./app --input sample.json
-# Build the changed version before collecting the candidate.
-wz collect --label candidate --repeat 3 -- ./app --input sample.json
-wz diff baseline candidate
+## Use
+
+| Command | What it does |
+|---|---|
+| `wz run -- ./app` | Measure, and compare with the last run of the same command in the same folder |
+| `wz run --repeat 3 -- ./app` | The same with mean ± spread, so that noise is not taken for a change |
+| `wz run --label old -- ./app` | Name a run; later `--compare old` compares with it |
+| `wz query last` | Everything recorded for the last run |
+| `wz query last --node function` | Hot functions |
+| `wz query last --trace time.wall` | How a number was measured, and its limits |
+| `wz diff last~1 last` | Every change between two runs |
+| `wz mcp` | MCP server over stdio |
+
+- **Any command works:** programs, `npm test`, `python job.py`, scripts. For pipes and `&&`, use `wz run -- sh -c '...'`.
+- **The exit code is the program's**, so `wz run` can replace `time` in a script.
+- **A `trade-off` verdict** means something got better and something got worse. The worse lines come first.
+- **Lines starting with `?` are unknown**, with the reason. They are never zero.
+- **Where runs are kept:** `.wz/wz.db` in an existing `.wz` folder above you, else in the repository root. Git ignores it.
+
+## Use with an AI agent
+
+Add this once to your personal agent instructions (Claude Code: `~/.claude/CLAUDE.md`) or to a project's `AGENTS.md`. It names no project, build tool or folder.
+
+```text
+To measure a program, put `wz run --repeat 3 --` in front of the command you would run anyway, in any folder.
+Measure once before the first change and again after each one. Build outside the measurement, in the same
+shell command: BUILD && wz run --repeat 3 -- PROGRAM ARGS
+It replaces `time`, repeat loops and output comparison: it prints time, memory, output and hot functions,
+and what changed since the last run of the same command, including whether the output is identical.
+Lines starting with `?` are unknowns, not zeros.
 ```
 
-Read the changes alongside the verdict. For example, a candidate that takes less time but uses more peak memory can show a `trade-off`. To check how elapsed time was measured, run `wz query candidate --trace time.wall`.
+An agent without a shell can use MCP instead: let the client start `wz mcp`.
 
-You can also build, measure, and compare in one step. `--setup` runs once before the measurement and is not measured. If it fails, `wz` prints its output and records nothing. `--compare` adds the diff against the baseline, including whether the program's output is byte-identical:
+## Does it help?
 
-```bash
-wz collect --label candidate --setup 'make app' --compare baseline -- ./app --input sample.json
-```
+Claude Code (Haiku) solved two optimization tasks with and without `wz`, installed as described above. 5 runs per cell; all 30 passed an independent check.
 
-### Use with an AI agent
+| Change against no `wz` | matmul | hotspot |
+|---|---|---|
+| Context tokens | −56% | −29% |
+| API requests | −49% | −30% |
+| Wall time | −59% | −36% (could be chance) |
+| Cost | −51% | −10% (could be chance) |
 
-Give an agent with terminal access the exact workload and ask it to run `wz` on the same platform as the program. For example:
+The speedups the agent reached did not differ. Two small tasks, one model, one host: [details and limits](BENCHMARKS.md).
 
-> Measure `./app --input sample.json` three times with `wz` and report elapsed time, peak memory, and any missing measurements.
+## What it records
 
-For MCP, configure your client to launch `wz mcp` over stdio. On Windows, point it at `wz.exe` to measure Windows programs. Use the Linux build inside WSL for Linux workloads. Available metrics depend on the platform, and the output explains missing observations.
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Time, CPU time, peak memory, output comparison | ✓ | ✓ | ✓ |
+| Hot functions | ✓ 100 Hz | ✓ 1 kHz | |
+| Memory and cores over time, page faults, processes, threads, network, I/O | ✓ | ✓ | |
+| NVIDIA GPU memory, utilization, power, energy | ✓ | ✓ | |
+| Hardware counters, heap probe | | ✓ | |
+| CUDA kernels and copies | | built with CUPTI only | |
 
-## 繁體中文
+On Windows, 32-bit programs and programs under about 10 ms of CPU time have no hot functions.
 
-**改完程式後，用同一個工作負載確認差異。** `wz` 會執行指定指令並回報經過時間、CPU 時間、記憶體峰值和其他可取得的指標。你可以檢查「跑得更快的版本是否也更耗記憶體」，或「這點差距是否可能只是每次執行的波動」。量測會依標籤儲存，方便從終端機或 AI agent 比較。
+## License
 
-### 安裝
-
-有發版套件時，從 [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) 下載對應作業系統和 CPU 架構的檔案。解壓後把 `bin` 目錄加到 `PATH`，用 `wz --version` 確認。在 Windows 也可以從解壓目錄執行 `.\bin\wz.exe --version`。要從原始碼建置，請用上方指令。
-
-### 量測與比較
-
-先用 `wz collect -- whoami` 確認能量測。在同一個專案目錄，把 `./app --input sample.json` 換成你的工作負載。Windows 可使用 `.\app.exe`。先建置原版並收集 baseline，再建置改版，用相同條件收集 candidate。
-
-```bash
-wz collect --label baseline --repeat 3 -- ./app --input sample.json
-# 建置改版後，再量測 candidate。
-wz collect --label candidate --repeat 3 -- ./app --input sample.json
-wz diff baseline candidate
-```
-
-結果會列出各項指標的變化。例如候選版更快，但記憶體峰值增加，可能會顯示 `trade-off`。想查經過時間如何量得，可執行 `wz query candidate --trace time.wall`。
-
-也可以一步完成建置、量測與比較。`--setup` 會在量測前執行一次，不計入量測；失敗時 `wz` 會印出它的輸出，且不記錄任何結果。`--compare` 會附上與 baseline 的比較，並指出程式輸出是否逐位元組相同：
-
-```bash
-wz collect --label candidate --setup 'make app' --compare baseline -- ./app --input sample.json
-```
-
-### 交給 AI agent
-
-把量測指令交給有終端機權限的 agent，請它在目標程式所在的平台執行 `wz`。例如：
-
-> 用 `wz` 量測 `./app --input sample.json` 三次，回報經過時間、記憶體峰值，以及未取得的指標。
-
-使用 MCP 時，在 client 設定以 stdio 啟動 `wz mcp`。量測 Windows 程式時，請啟動原生 `wz.exe`。在 WSL 量測 Linux 程式時，請使用 Linux 版。可用的指標依平台而異，結果會說明未取得的指標。
+[Apache 2.0](LICENSE)

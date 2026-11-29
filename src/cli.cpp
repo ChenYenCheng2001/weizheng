@@ -16,6 +16,8 @@ const char* const kUsage =
     "wz — a mirror for coding agents (native collectors + SQLite + MCP)\n"
     "\n"
     "  wz collect [opts] -- CMD [ARGS...]   run CMD under observation, store one run\n"
+    "  wz run [opts] -- CMD [ARGS...]       same, brief report: drop-in for `time` (exit code passes through);\n"
+    "                                       compares with the last run of the same command\n"
     "      --label L  --compare RUN (also diff against RUN)  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
     "      --setup 'CMD ARGS'            run once before measuring, unobserved (e.g. a build)\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
@@ -26,7 +28,7 @@ const char* const kUsage =
     "  wz diff A B [--threshold 0.05] [--node KIND] [--all]\n"
     "  wz mcp                             MCP server (JSON-RPC over stdio)\n"
     "\n"
-    "  RUN: id | last | last~N | LABEL | LABEL~N     common: --db PATH (default $WZ_DB or .wz/wz.db)  --json\n";
+    "  RUN: id | last | last~N | LABEL | LABEL~N     common: --db PATH (default $WZ_DB or the project's .wz/wz.db)  --json\n";
 
 namespace {
 
@@ -87,13 +89,24 @@ std::vector<std::string> split(const std::string& s) {
   return out;
 }
 
+// Plain words run directly; quotes, &&, pipes etc. mean the caller wrote a shell command, so a shell runs it.
+std::vector<std::string> setup_argv(const std::string& s) {
+#ifndef _WIN32
+  if (s.find_first_of("'\"\\|&;<>$`(){}*?~#\n") != std::string::npos) return {"/bin/sh", "-c", s};
+#endif
+  std::istringstream in(s);
+  std::vector<std::string> out;
+  for (std::string w; in >> w;) out.push_back(w);
+  return out;
+}
+
 void print(const json& j, bool as_json, std::string (*render)(const json&)) {
   if (as_json) std::cout << j.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
   else std::cout << render(j);
   std::cout.flush();
 }
 
-int collect_cmd(Args& a) {
+int collect_cmd(Args& a, bool brief = false) {
   CollectArgs c;
   std::string db = Db::default_path(), v;
   bool as_json = false;
@@ -109,11 +122,7 @@ int collect_cmd(Args& a) {
     else if (a.opt("--timeout", v)) c.timeout_s = number<double>(v, "--timeout");
     else if (a.opt("--interval", v)) c.interval_ms = number<int>(v, "--interval");
     else if (a.opt("--only", v)) c.only = split(v);
-    else if (a.opt("--setup", v)) {  // whitespace-separated argv, no shell (use sh -c '...' for one)
-      std::istringstream in(v);
-      c.setup.clear();
-      for (std::string w; in >> w;) c.setup.push_back(w);
-    }
+    else if (a.opt("--setup", v)) c.setup = setup_argv(v);
     else if (a.opt("--deep", v)) c.deep = split(v);
     else if (a.flag("--deep")) c.deep = {"all"};
     else if (a.flag("--json")) as_json = true;
@@ -121,9 +130,10 @@ int collect_cmd(Args& a) {
   }
   c.command.assign(a.v.begin() + static_cast<std::ptrdiff_t>(a.i), a.v.end());
   if (c.command.empty()) throw std::invalid_argument("collect: missing command (wz collect -- CMD ...)");
+  if (brief && c.compare.empty()) c.compare = "same";  // zero configuration: what changed since the last time
   Db d(db);
   const json j = collect(d, c, Budget::cli());
-  print(j, as_json, render_collect);
+  print(j, as_json, brief ? render_collect_brief : render_collect);
   const std::string st = j["status"];
   if (st == "timeout") return 124;
   if (st == "error") return j["exit_code"].is_null() ? 125 : j["exit_code"].get<int>();
@@ -199,6 +209,7 @@ int cli_main(int argc, char** argv) {
   const std::string cmd = a.v[a.i++];
   try {
     if (cmd == "collect") return collect_cmd(a);
+    if (cmd == "run") return collect_cmd(a, true);
     if (cmd == "query") return query_cmd(a);
     if (cmd == "diff") return diff_cmd(a);
     if (cmd == "mcp") {

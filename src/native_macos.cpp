@@ -19,7 +19,7 @@ extern char** environ;
 namespace wz {
 
 NativeExit run_native(const CollectArgs& args, double timeout_s, const std::filesystem::path& stdout_path,
-                      const std::filesystem::path& stderr_path) {
+                      const std::filesystem::path& stderr_path, const NativeObserve*) {
   NativeExit out;
   out.started_ns = mono_ns();
   auto fail = [&](int error) {

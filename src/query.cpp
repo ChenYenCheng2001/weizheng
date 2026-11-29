@@ -184,6 +184,7 @@ json summary(const Db& db, int64_t run, const Budget& b) {
   for (const auto& r : rows)
     if (r.metric == "time.wall" && r.value) wall = *r.value;
 
+  const bool gpu_attributed = target_uses_gpu(rows);
   std::map<std::string, json> items;  // group -> shallow items
   std::map<std::string, std::pair<double, std::string>> severity;
   std::map<std::string, json> all_items;  // group -> every resource-node item
@@ -194,7 +195,7 @@ json summary(const Db& db, int64_t run, const Budget& b) {
     const std::string g(group_of(d->id));
     const json it = item(r, idx, wall);
     if (d->parent != g && !is_capacity_only(*d)) all_items[g].push_back(it);  // what expansion adds
-    if (it.contains("share")) {
+    if (it.contains("share") && (d->scope != "device" || gpu_attributed)) {
       auto& s = severity[g];
       if (it["share"].get<double>() > s.first) s = {it["share"].get<double>(), r.metric};
     }
@@ -207,6 +208,7 @@ json summary(const Db& db, int64_t run, const Budget& b) {
     const std::string gs(g);
     if (!items.count(gs)) continue;
     json grp = {{"group", gs}, {"items", items[gs]}};
+    if (gs == "gpu" && !gpu_attributed) grp["attribution"] = "device-wide";  // other processes, idle draw
     if (auto it = severity.find(gs); it != severity.end()) {
       grp["severity"] = it->second.first;
       grp["severity_metric"] = it->second.second;
@@ -221,7 +223,11 @@ json summary(const Db& db, int64_t run, const Budget& b) {
   json j = {{"view", "summary"}, {"run", run_header(db, run)}, {"groups", groups},
             {"unknown", unknown_groups(rows, off)}, {"off", off}};
   // Where CPU time goes, at the shallowest code level: top functions by self samples.
-  if (json hot = node_listing(rows, "function", "", 3); !hot["nodes"].empty()) j["hot"] = hot["nodes"];
+  if (json hot = node_listing(rows, "function", "", 3); !hot["nodes"].empty()) {
+    j["hot"] = hot["nodes"];
+    for (const auto& r : rows)
+      if (r.metric == "instruction.profile.samples" && r.node_kind == "run" && r.value) j["hot_samples"] = *r.value;
+  }
   {  // Host accounting bias that affects every CPU-time metric of this run: say it, do not hide it.
     Stmt e = db.prepare("SELECT json_extract(env, '$.cpu_clock_ratio') FROM runs WHERE id=?1");
     e.bind(1, run);
@@ -476,6 +482,20 @@ std::string fmt_value(double v, std::string_view unit) {
   return b;
 }
 
+bool target_uses_gpu(const std::vector<MetricRow>& rows) {
+  // WSL/WDDM reports no per-process GPU memory, so a rise of the whole device has to do there. A CUDA context
+  // alone took 143 MiB; over 16 CPU-only runs other processes moved the device by at most 61 MiB.
+  constexpr double kContextBytes = 100.0 * 1024 * 1024;
+  for (const auto& r : rows) {
+    if (r.status != "ok" || !r.value) continue;
+    if ((r.metric == "gpu.memory.process.sampled_max" || r.metric == "cuda.kernel.count" ||
+         r.metric == "cuda.memcpy.count") && *r.value > 0)
+      return true;
+    if (r.metric == "gpu.memory.used.delta_max" && *r.value >= kContextBytes) return true;
+  }
+  return false;
+}
+
 std::vector<MetricRow> load_metrics(const Db& db, int64_t run, std::string_view prefix) {
   Stmt s = db.prepare(
       "SELECT m.metric_id, n.kind, n.key, n.name, m.value, m.error, m.status, m.reason, m.samples "
@@ -512,7 +532,8 @@ json run_header(const Db& db, int64_t run) {
   const json cond = parse_or_empty(s.text(8));
   // Last lines of stdout (≤ 3 lines, ≤ 240 B), so one collect both measures and shows the result.
   std::string out = s.text(10);
-  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+  out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());  // CRLF -> LF for display
+  while (!out.empty() && out.back() == '\n') out.pop_back();
   std::size_t cut = out.size();
   for (int lines = 0; lines < 3 && cut != std::string::npos && cut > 0; ++lines) cut = out.rfind('\n', cut - 1);
   if (cut != std::string::npos && cut < out.size()) out = out.substr(cut + 1);
@@ -697,6 +718,7 @@ std::string render_query(const json& j) {
     for (const auto& g : j["groups"]) {
       std::string name = g["group"].get<std::string>();
       if (g.contains("severity")) name += " " + pct(g["severity"].get<double>());
+      else if (g.contains("attribution")) name += " (device-wide, no target use seen)";
       name.resize(std::max<std::size_t>(name.size(), 12), ' ');
       s += name + " " + join_items(g["items"], false) + "\n";
     }
@@ -710,6 +732,8 @@ std::string render_query(const json& j) {
                              ? m["instruction.profile.self_ratio"].get<double>() : 0;
         line += (line.empty() ? "" : " · ") + pct(r) + " " + name;
       }
+      const double n = j.value("hot_samples", 0.0);
+      if (n > 0 && n < 20) line += " (only " + fmt_num(n) + (n < 1.5 ? " sample)" : " samples)");
       s += "hot          " + line + "\n";
     }
     if (j.contains("expanded")) {

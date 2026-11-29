@@ -43,27 +43,29 @@ inline constexpr MetricDef kMetrics[] = {
   // ---- time ----
   {"time.wall", "time", "s", "clock", "run", Counter, Sum, Lower, Exact, 2, {},
    "monotonic time from target launch or resume to observed exit"},
-  {"time.cpu", "time", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 2, {},
-   "user+system; Windows target process only and accounting can be coarse for short runs; Linux/macOS include descendants reaped by the target"},
-  {"time.cpu.user", "time.cpu", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 2, {},
-   "same process scope as time.cpu"},
-  {"time.cpu.system", "time.cpu", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 2, {},
-   "same process scope as time.cpu"},
+  // v3: Windows covers the whole job, not only the target.
+  {"time.cpu", "time", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 3, {},
+   "user+system; Linux/macOS include descendants reaped by the target; Windows includes all descendants (one process: thread cycle counts, several: 15.6 ms ticks)"},
+  {"time.cpu.user", "time.cpu", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 3, {},
+   "same process scope as time.cpu; Windows advances in 15.6 ms ticks"},
+  {"time.cpu.system", "time.cpu", "s", "native process accounting", "run", Counter, Sum, Lower, Exact, 3, {},
+   "same process scope as time.cpu; Windows advances in 15.6 ms ticks"},
 
   // ---- cpu ----
   {"cpu.cores.mean", "cpu", "cores", "derived", "run", Ratio, Mean, None, Derived, 1, "os.cpu.logical",
    "time.cpu / time.wall"},
-  {"cpu.cores.sampled_max", "cpu.cores.mean", "cores", "procfs", "run", Gauge, Max, None, Sampled, 1,
-   "os.cpu.logical", "per-interval deltas over live processes; bursts shorter than the interval are averaged"},
+  {"cpu.cores.sampled_max", "cpu.cores.mean", "cores", "procfs", "run", Gauge, Max, None, Sampled, 2,
+   "os.cpu.logical", "per-interval deltas over live processes (Windows: the job, in 15.6 ms ticks); bursts shorter than the interval are averaged"},
 
   // ---- memory ----
-  {"memory.rss.peak", "memory", "bytes", "native process accounting", "run", Gauge, Max, Lower, Exact, 2, "memory.system.total",
-   "single-process RSS/working set; Windows uses the target only and can miss a peak before exit"},
-  {"memory.rss.sampled_max", "memory.rss.peak", "bytes", "procfs", "run", Gauge, Max, Lower, Sampled, 1,
-   "memory.system.total", "sum over live processes; peaks shorter than the interval may be missed"},
+  {"memory.rss.peak", "memory", "bytes", "native process accounting", "run", Gauge, Max, Lower, Exact, 3, "memory.system.total",
+   "largest single process; Windows: peak working set of the target, and of descendants alive at a sample"},
+  {"memory.rss.sampled_max", "memory.rss.peak", "bytes", "procfs", "run", Gauge, Max, Lower, Sampled, 2,
+   "memory.system.total", "sum over live processes (Windows: working sets); peaks shorter than the interval may be missed"},
   {"memory.rss.sampled_mean", "memory.rss.peak", "bytes", "procfs", "run", Gauge, Mean, Lower, Sampled},
   {"memory.swap.sampled_max", "memory.rss.peak", "bytes", "procfs", "run", Gauge, Max, Lower, Sampled},
-  {"memory.page_faults", "memory", "count", "rusage", "run", Counter, Sum, Lower, Exact},
+  {"memory.page_faults", "memory", "count", "rusage", "run", Counter, Sum, Lower, Exact, 2, {},
+   "Windows: soft and hard faults of the whole job"},
   {"memory.page_faults.major", "memory.page_faults", "count", "rusage", "run", Counter, Sum, Lower, Exact},
   {"memory.page_faults.minor", "memory.page_faults", "count", "rusage", "run", Counter, Sum, Lower, Exact},
   {"memory.system.total", "memory", "bytes", "procfs", "system", Info, Last, None, Exact},
@@ -116,13 +118,16 @@ inline constexpr MetricDef kMetrics[] = {
   // ---- io (procfs) ----
   {"io.read.bytes", "io", "bytes", "procfs", "run", Counter, Sum, Lower, Counted, 1, {},
    "storage layer; page-cache hits excluded; descendants count once reaped"},
-  {"io.read.chars", "io.read.bytes", "bytes", "procfs", "run", Counter, Sum, Lower, Counted, 1, {},
-   "bytes passed to read-like syscalls, including cache hits"},
-  {"io.read.syscalls", "io.read.bytes", "count", "procfs", "run", Counter, Sum, Lower, Counted},
+  {"io.read.chars", "io.read.bytes", "bytes", "procfs", "run", Counter, Sum, Lower, Counted, 2, {},
+   "bytes passed to read-like syscalls, including cache hits; Windows: file, device and pipe reads of the job"},
+  {"io.read.syscalls", "io.read.bytes", "count", "procfs", "run", Counter, Sum, Lower, Counted, 2, {},
+   "Windows: read operations of the job"},
   {"io.write.bytes", "io", "bytes", "procfs", "run", Counter, Sum, Lower, Counted, 1, {},
    "bytes sent to the storage layer (dirty page writeback attributed to the writer)"},
-  {"io.write.chars", "io.write.bytes", "bytes", "procfs", "run", Counter, Sum, Lower, Counted},
-  {"io.write.syscalls", "io.write.bytes", "count", "procfs", "run", Counter, Sum, Lower, Counted},
+  {"io.write.chars", "io.write.bytes", "bytes", "procfs", "run", Counter, Sum, Lower, Counted, 2, {},
+   "Windows: file, device and pipe writes of the job"},
+  {"io.write.syscalls", "io.write.bytes", "count", "procfs", "run", Counter, Sum, Lower, Counted, 2, {},
+   "Windows: write operations of the job"},
 
   // ---- network (system-wide) ----
   {"network.rx.bytes", "network", "bytes", "procfs", "system", Counter, Sum, None, Counted, 1, {},
@@ -155,13 +160,14 @@ inline constexpr MetricDef kMetrics[] = {
    "last-level cache, as defined by the PMU"},
   {"instruction.cache.miss_ratio", "instruction.ipc", "ratio", "derived", "run", Ratio, Mean, Lower, Derived},
   // v2: profiling is on by default (measured overhead within noise); no longer a deep collector.
-  {"instruction.profile.samples", "instruction", "count", "perf", "run", Counter, Sum, None, Sampled, 2, {},
-   "task-clock sampling at 1 kHz per running thread, user space only; kernel time is in time.cpu.system"},
+  {"instruction.profile.samples", "instruction", "count", "perf", "run", Counter, Sum, None, Sampled, 3, {},
+   "1 sample per ms of CPU per thread (Windows: per 10 ms), user space only; Windows stops the thread to read its instruction pointer, and kernel time shows at the system call"},
   // v2: samples without a symbol are attributed to their mapped file as "[file] (no symbol)" nodes.
   {"instruction.profile.self_ratio", "instruction.profile.samples", "ratio", "perf", "function", Gauge, Last,
    Lower, Sampled, 2, {}, "share of samples whose IP is inside the function (self time, no callers)"},
+  // v2: describes the observation, not the program: no direction, so it never decides a verdict.
   {"instruction.profile.unresolved_ratio", "instruction.profile.samples", "ratio", "perf", "run", Gauge, Last,
-   Lower, Sampled, 1, {}, "samples without a symbol (stripped/JIT/short-lived process)"},
+   None, Sampled, 2, {}, "samples without a symbol (stripped/JIT/short-lived process)"},
 };
 // clang-format on
 

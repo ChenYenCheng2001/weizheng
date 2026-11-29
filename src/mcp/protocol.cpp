@@ -23,7 +23,9 @@ constexpr const char* kInstructions =
     "hold reports in context. Measure a workload with collect. Compare labeled baseline and candidate runs with diff, "
     "or in the same call with collect compare=<baseline> (also reports whether stdout is byte-identical). "
     "One collect can build, measure, show stdout and compare: setup=[build argv], command=[program], "
-    "compare=<baseline label>. "
+    "compare=<baseline label>. Use it instead of shell timing (time, /usr/bin/time, repeat loops) and instead "
+    "of re-running programs to compare their output: a typical loop is collect(setup, label=baseline) -> edit -> "
+    "collect(setup, compare=baseline). "
     "When profiling is available, use hot functions and targeted heap or CUDA measurements for more detail. "
     "Lines starting with '?' are explicit unknowns (unsupported/denied/unknown), never zeros. "
     "query trace=<metric> shows definition, source, fidelity, error and time base.";

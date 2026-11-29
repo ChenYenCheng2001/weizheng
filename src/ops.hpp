@@ -30,7 +30,7 @@ struct CollectArgs {
   int repeat = 1;
   std::vector<std::string> deep;     // deep collectors to enable ("all" = every one)
   std::vector<std::string> only;     // restrict shallow collectors (empty = all)
-  std::string compare;               // run selector: also return diff(compare, new run)
+  std::string compare;               // run selector, or "same" = last run of this command: also return the diff
   std::vector<std::string> setup;    // argv run once before measuring (e.g. a build); not observed
 };
 
@@ -62,6 +62,7 @@ json query_defs(const std::string& prefix);
 json diff(const Db& db, const DiffArgs& args, const Budget& budget);
 
 std::string render_collect(const json& j);
+std::string render_collect_brief(const json& j);  // `wz run`
 std::string render_query(const json& j);
 std::string render_diff(const json& j);
 
@@ -76,6 +77,9 @@ struct MetricRow {
   int64_t samples = 0;
 };
 std::vector<MetricRow> load_metrics(const Db& db, int64_t run, std::string_view prefix = {});
+// Device-wide GPU readings include other processes: they describe the target only if it uses the GPU itself.
+bool target_uses_gpu(const std::vector<MetricRow>& rows);
+std::string render_change(const json& change);  // one diff line
 json run_header(const Db& db, int64_t run);
 
 }  // namespace wz
