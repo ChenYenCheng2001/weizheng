@@ -16,7 +16,7 @@ No LLM. No analysis engine. Just traceable performance facts.
 
 ### Install
 
-Download the archive for your OS and architecture from [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) when available. Extract it, add its `bin` directory to your `PATH`, and run `wz --version`. On Windows, you can also run `.\bin\wz.exe --version` from the extracted folder.
+Download the archive for Windows or Linux (x86-64) from [Releases](https://github.com/ChenYenCheng2001/weizheng/releases). On macOS or another architecture, build from source. Extract the archive, add its `bin` directory to your `PATH`, and run `wz --version`. On Windows, you can also run `.\bin\wz.exe --version` from the extracted folder.
 
 To build from source, use CMake 3.24+ and a C++20 compiler:
 
@@ -57,7 +57,8 @@ Let the agent measure in the shell it already has, on the same platform as the p
 
 ```text
 To measure a program, put `wz run --repeat 3 --` in front of the command you would run anyway, in any folder.
-Measure once before the first change and again after each one, in the same shell command as the build.
+Measure once before the first change and again after each one. Build outside the measurement, in the same
+shell command: BUILD && wz run --repeat 3 -- PROGRAM ARGS
 It replaces `time`, repeat loops and output comparison: it prints time, memory, output and hot functions,
 and what changed since the last run of the same command, including whether the output is identical.
 Lines starting with `?` are unknowns, not zeros.
@@ -78,7 +79,8 @@ To keep measurement cheap, Claude Code can hand it to the `wz-measure` subagent 
 | Sampled memory and cores, page faults, processes, threads, network | yes | yes | no |
 | I/O | bytes and operations of the program | also storage-layer bytes | no |
 | NVIDIA GPU memory, utilization, power, energy | yes | yes | no |
-| Hardware counters, heap probe, CUDA tracing | no | yes | no |
+| Hardware counters, heap probe | no | yes | no |
+| CUDA tracing | no | when built with CUPTI (not in the release archive) | no |
 
 Nothing needs administrator rights. Whatever is missing is listed as unknown or unsupported with the reason. On Windows, 32-bit programs are not profiled, and programs under about 10 ms of CPU time have no hot functions.
 
@@ -86,14 +88,14 @@ Nothing needs administrator rights. Whatever is missing is listed as unknown or 
 
 One host: WSL2 Ubuntu 24.04, 16 logical CPUs, RTX 3060 Ti, GCC 13. Every run is listed; none are left out.
 
-**As released (round 7).** wz installed natively on Windows and on `PATH`; the agent gets the task and nothing else about the experiment, and no personal settings or instructions are loaded. Haiku, n = 5 per cell, all 30 runs passed the judge. Change against an agent without wz (matmul · hotspot):
+**As released (round 8).** wz installed natively on Windows and on `PATH`; the agent gets the task and, for `wz run`, the snippet above in the project's `CLAUDE.md`. No personal settings or instructions are loaded, and nothing tells it how to build or measure. Haiku, n = 5 per cell, all 30 runs passed the judge. Change against an agent without wz (matmul · hotspot):
 
 | How the agent uses wz | API requests | Tool calls | Context tokens | Cost | Wall time |
 |---|---|---|---|---|---|
-| `wz run` in the shell, with an earlier snippet that named the build and run commands | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
-| MCP server | −24% · −30% | −16% · −8% | −26% · −28% | −40% · −15% | −73% · −51% |
+| `wz run` in the shell | −49% · −30% | −41% · −24% | −56% · −29% | −51% · −10% | −59% · −36% |
+| MCP server | −41% · −27% | −22% · −21% | −46% · −22% | −43% · −10% | −56% · −50% |
 
-Means of 5 runs; two slow baseline runs stretch the matmul wall time (by median it is −63% and −65%). Measured before the Windows build had hot functions. Reproduce with `validation/agent/run_release.sh`.
+Means of 5 runs. The differences in API requests and context tokens hold up in a permutation test (p < 0.05, not corrected for several comparisons). On hotspot, those in cost and tool calls do not, nor does the wall time of `wz run`. The speedups reached do not differ. Round 7, with a snippet that named the build and run commands and before the Windows build had hot functions, gave −44% · −34% context tokens for `wz run` and −26% · −28% for MCP. The snippet's sentence about building was reworded after round 8, because one run put the build inside the measurement. Two small tasks, one model, one host: read them as indications. Reproduce with `validation/agent/run_release.sh`.
 
 **Earlier rounds (agent A/B).** These used wrapper scripts and hints in the prompt, and for Sonnet a personal instruction that sent shell commands to the background in both arms, which inflates the baseline. Treat them as history. Claude Code runs headless on two optimization tasks, `matmul` (≥ 3× faster, peak memory within +10%) and `hotspot` (≥ 5× faster, identical output). Both arms use the same model and prompt; the only difference is the wz MCP server. Arms are interleaved. An independent judge rebuilds the result, checks the output, and measures speedup and memory. Change of the wz arm relative to the baseline:
 
@@ -126,7 +128,7 @@ Pairs are matmul · hotspot. Round 1 ran before several fixes and is not shown. 
 
 ### 安裝
 
-有發版套件時，從 [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) 下載對應作業系統和 CPU 架構的檔案。解壓後把 `bin` 目錄加到 `PATH`，用 `wz --version` 確認。在 Windows 也可以從解壓目錄執行 `.\bin\wz.exe --version`。要從原始碼建置，請用上方指令。在 Windows 使用 MinGW（而非 Visual Studio）時，第一個 `cmake` 指令請加上 `-G Ninja`。
+從 [Releases](https://github.com/ChenYenCheng2001/weizheng/releases) 下載 Windows 或 Linux（x86-64）的檔案；macOS 或其他架構請從原始碼建置。解壓後把 `bin` 目錄加到 `PATH`，用 `wz --version` 確認。在 Windows 也可以從解壓目錄執行 `.\bin\wz.exe --version`。要從原始碼建置，請用上方指令。在 Windows 使用 MinGW（而非 Visual Studio）時，第一個 `cmake` 指令請加上 `-G Ninja`。
 
 ### 量測與比較
 
@@ -155,7 +157,8 @@ wz collect --label candidate --setup 'make app' --compare baseline -- ./app --in
 
 ```text
 要量測程式時，在原本就要執行的指令前面加上 `wz run --repeat 3 --`，在哪個資料夾都可以。
-第一次修改前量一次，之後每次修改都量一次，並和建置寫在同一個 shell 指令。
+第一次修改前量一次，之後每次修改都量一次。建置放在量測之外、同一個 shell 指令裡：
+BUILD && wz run --repeat 3 -- PROGRAM ARGS
 它取代 `time`、重複執行的迴圈與輸出比對：會印出耗時、記憶體、輸出、熱點函式，
 以及和上一次執行同一個指令相比的變化，包含輸出是否相同。
 `?` 開頭的行是未知，不是零。
@@ -176,7 +179,8 @@ MCP 適合沒有 shell 的 client：在下方的基準測試裡，它省得比 `
 | 記憶體與核心數取樣、page fault、程序、執行緒、網路 | 有 | 有 | 無 |
 | I/O | 程式的位元組數與次數 | 另有儲存層位元組數 | 無 |
 | NVIDIA GPU 記憶體、使用率、功率、能耗 | 有 | 有 | 無 |
-| 硬體計數器、heap 探針、CUDA 追蹤 | 無 | 有 | 無 |
+| 硬體計數器、heap 探針 | 無 | 有 | 無 |
+| CUDA 追蹤 | 無 | 用 CUPTI 建置時才有（發版套件不含） | 無 |
 
 全部不需要系統管理員權限。沒有量到的項目會列為未知或不支援，並附上原因。在 Windows 上，32 位元程式不做熱點取樣；CPU 時間少於約 10 ms 的程式沒有熱點函式。
 
@@ -184,14 +188,14 @@ MCP 適合沒有 shell 的 client：在下方的基準測試裡，它省得比 `
 
 全部在同一台主機上量測：WSL2 Ubuntu 24.04、16 個邏輯 CPU、RTX 3060 Ti、GCC 13。所有試跑都列出，沒有剔除。
 
-**依發版方式使用（第 7 輪）。** 在 Windows 原生安裝 wz 並加入 `PATH`；agent 只拿到任務本身，不載入任何個人設定或指示。Haiku，每格 n = 5，30 次全部通過驗收。相對於沒有 wz 的 agent（matmul · hotspot）：
+**依發版方式使用（第 8 輪）。** 在 Windows 原生安裝 wz 並加入 `PATH`；agent 只拿到任務本身，`wz run` 組另把前面的片段放進專案的 `CLAUDE.md`。不載入任何個人設定或指示，也沒有告訴它怎麼建置或量測。Haiku，每格 n = 5，30 次全部通過驗收。相對於沒有 wz 的 agent（matmul · hotspot）：
 
 | agent 使用 wz 的方式 | API 請求 | 工具呼叫 | Context tokens | 費用 | 總耗時 |
 |---|---|---|---|---|---|
-| shell 執行 `wz run`，使用較早、寫有建置與執行指令的片段 | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
-| MCP server | −24% · −30% | −16% · −8% | −26% · −28% | −40% · −15% | −73% · −51% |
+| shell 執行 `wz run` | −49% · −30% | −41% · −24% | −56% · −29% | −51% · −10% | −59% · −36% |
+| MCP server | −41% · −27% | −22% · −21% | −46% · −22% | −43% · −10% | −56% · −50% |
 
-數字是 5 次的平均；baseline 有兩次特別慢，拉大了 matmul 的耗時差距（以中位數計為 −63% 與 −65%）。量測時 Windows 版還沒有熱點函式。重現方式：`validation/agent/run_release.sh`。
+數字是 5 次的平均。API 請求與 context tokens 的差異通過排列檢定（p < 0.05，未做多重比較校正）；hotspot 的費用與工具呼叫，以及 `wz run` 在 hotspot 的耗時，差異未達顯著。達到的加速倍率沒有差異。第 7 輪使用寫有建置與執行指令的片段，且 Windows 版還沒有熱點函式，`wz run` 的 context tokens 為 −44% · −34%，MCP 為 −26% · −28%。第 8 輪之後改寫了片段裡關於建置的句子，因為有一次試跑把建置放進量測。只有兩個小題目、一種模型、一台主機，請當作參考。重現方式：`validation/agent/run_release.sh`。
 
 **較早的輪次（agent A/B）。** 這些輪次使用包裝腳本與提示詞裡的說明；Sonnet 的兩組還受到一條個人指示影響，把 shell 指令送到背景執行，使 baseline 偏高。請當作歷史紀錄。以 headless Claude Code 執行兩個優化任務：`matmul`（至少快 3 倍、記憶體峰值增加不超過 10%）與 `hotspot`（至少快 5 倍、輸出完全相同）。兩組使用相同的模型與提示詞，唯一差別是有沒有 wz MCP server，並交錯執行。由獨立的驗收腳本重新建置、檢查輸出、量測加速與記憶體。下表是 wz 組相對 baseline 的變化：
 

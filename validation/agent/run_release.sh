@@ -39,6 +39,7 @@ one() {  # task arm trial
   local task=$1 arm=$2 trial=$3 ws path start dur verdict pass speedup rss usage requests
   ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
   cp "$here/tasks/$task/"*.cpp "$ws/"
+  git -C "$ws" init -q  # a project of its own, so that nothing is shared between runs
   local tools=(Bash Read Edit Write Glob Grep)
   path=$PATH
   echo '{"mcpServers":{}}' >"$ws/.mcp.json"

@@ -3,6 +3,10 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:  # rehearsal: builds, tests and packages, publishes nothing
+
+env:
+  WZ_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0-rehearsal' }}
 
 permissions:
   contents: read
@@ -16,7 +20,6 @@ jobs:
         include:
           # Oldest supported glibc baseline = the runner image used to build.
           - { target: linux-x86_64, os: ubuntu-22.04 }
-          - { target: linux-arm64, os: ubuntu-22.04-arm }
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja
@@ -29,13 +32,14 @@ jobs:
           ctest --preset release
 
       - name: Check tag matches project version
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           out="$(build/release/bin/wz --version)"
           [[ "$out" == "wz ${GITHUB_REF_NAME#v} "* ]] || {
             echo "::error::tag $GITHUB_REF_NAME does not match binary version: $out"; exit 1; }
 
       - name: Package
-        run: bash scripts/package.sh build/release "${GITHUB_REF_NAME#v}" ${{ matrix.target }} dist
+        run: bash scripts/package.sh build/release "${WZ_VERSION#v}" ${{ matrix.target }} dist
 
       - uses: actions/upload-artifact@v4
         with:
@@ -51,7 +55,6 @@ jobs:
       matrix:
         include:
           - { target: windows-x86_64, os: windows-2025, extension: zip }
-          - { target: macos-arm64, os: macos-15, extension: tar.gz }
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
@@ -64,12 +67,13 @@ jobs:
           WZ_EXTENSION: ${{ matrix.extension }}
         run: |
           set -euo pipefail
-          name="weizheng-${GITHUB_REF_NAME#v}-$WZ_TARGET"
+          name="weizheng-${WZ_VERSION#v}-$WZ_TARGET"
           cmake --install build/native --config Release --prefix "dist/$name"
           cp LICENSE README.md "dist/$name/"
           exe="dist/$name/bin/wz"
           if [[ "$RUNNER_OS" == Windows ]]; then exe+=".exe"; fi
-          [[ "$("$exe" --version)" == "wz ${GITHUB_REF_NAME#v} "* ]]
+          out="$("$exe" --version)"
+          [[ "$GITHUB_REF" != refs/tags/v* || "$out" == "wz ${GITHUB_REF_NAME#v} "* ]]
           cd dist
           if [[ "$WZ_EXTENSION" == zip ]]; then
             cmake -E tar cf "$name.zip" --format=zip "$name"
@@ -83,6 +87,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, native]
     runs-on: ubuntu-24.04
     permissions:

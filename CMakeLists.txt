@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(weizheng VERSION 0.1.0 DESCRIPTION "A mirror for coding agents" LANGUAGES C CXX)
+project(weizheng VERSION 0.2.0 DESCRIPTION "A mirror for coding agents" LANGUAGES C CXX)
 
 if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE))
   message(FATAL_ERROR "weizheng supports Linux, Windows, and macOS.")
