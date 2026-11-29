@@ -5,13 +5,19 @@
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 #include "metrics.hpp"
 #include "schema_sql.hpp"  // generated: kMigrations
 
 namespace wz {
+
+namespace fs = std::filesystem;
+
 namespace {
+
+fs::path utf8_path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 [[noreturn]] void fail(sqlite3* db, std::string_view what) {
   throw std::runtime_error(std::string(what) + ": " + sqlite3_errmsg(db));
 }
@@ -71,14 +77,29 @@ bool Stmt::readonly() const { return sqlite3_stmt_readonly(s_) != 0; }
 // ---- Db ----
 std::string Db::default_path() {
   if (const char* p = std::getenv("WZ_DB"); p && *p) return p;
-  return ".wz/wz.db";
+  // One database per project, whatever folder a command runs in: an existing .wz above, else the repository root.
+  std::error_code ec;
+  const fs::path cwd = fs::current_path(ec);
+  fs::path root;
+  for (fs::path d = cwd; !d.empty(); d = d.parent_path()) {
+    if (root.empty() && fs::is_directory(d / ".wz", ec)) root = d;
+    if (fs::exists(d / ".git", ec)) {
+      if (root.empty()) root = d;
+      break;
+    }
+    if (d == d.parent_path()) break;
+  }
+  if (root.empty() || root == cwd) return ".wz/wz.db";
+  const auto path = (root / ".wz" / "wz.db").u8string();
+  return {path.begin(), path.end()};
 }
 
 Db::Db(const std::string& path, bool readonly) : path_(path) {
   if (!readonly) {
-    const auto parent = std::filesystem::path(path).parent_path();
-    if (!parent.empty()) std::filesystem::create_directories(parent);
-  } else if (!std::filesystem::exists(path)) {
+    const auto parent = utf8_path(path).parent_path();
+    if (!parent.empty() && fs::create_directories(parent) && parent.filename() == ".wz")
+      std::ofstream(parent / ".gitignore") << "*\n";  // measurements never show up in the project's git status
+  } else if (!fs::exists(utf8_path(path))) {
     throw std::runtime_error("no database at " + path + " (run `wz collect -- <cmd>` first)");
   }
   const int flags = readonly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);

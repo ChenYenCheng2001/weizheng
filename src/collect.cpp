@@ -687,6 +687,14 @@ void persist(Db& db, int64_t run, Output& out) {
   }
 }
 
+// The latest successful run of exactly this command in this folder.
+std::optional<int64_t> last_run_of(const Db& db, const CollectArgs& a) {
+  Stmt s = db.prepare("SELECT max(id) FROM runs WHERE command=?1 AND cwd=?2 AND status='ok'");
+  s.bind(1, json(a.command).dump()).bind(2, a.cwd);
+  s.step();
+  return s.opt_i64(0);
+}
+
 }  // namespace
 
 json collect(Db& db, const CollectArgs& in, const Budget& b) {
@@ -712,7 +720,8 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
 
   // Resolve the comparison run before this run exists, so "last" means the previous run.
   const std::optional<int64_t> compare_id =
-      a.compare.empty() ? std::nullopt : std::optional<int64_t>(resolve_run(db, a.compare));
+      a.compare.empty() ? std::nullopt
+      : a.compare == "same" ? last_run_of(db, a) : std::optional<int64_t>(resolve_run(db, a.compare));
   const json setup_info = a.setup.empty() ? json() : run_setup(a, timeout, b);
 
   const ClockCalibration cal = calibrate_clock();
@@ -865,6 +874,8 @@ std::string render_collect_brief(const json& j) {
     if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0)
       s += line + "\n";
   }
+  if (df["verdict"] != "no significant change" && std::min(df["a"].value("repeat", 1), df["b"].value("repeat", 1)) == 1)
+    s += "note: compares single runs; --repeat 3 on both separates change from noise\n";
   if (hidden)
     s += "... " + std::to_string(hidden) + " more change(s): wz diff " + std::to_string(df["a"]["id"].get<int64_t>()) +
          " " + std::to_string(df["b"]["id"].get<int64_t>()) + "\n";

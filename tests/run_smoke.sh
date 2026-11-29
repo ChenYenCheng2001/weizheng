@@ -22,6 +22,17 @@ grep -qE '^(same|better|worse) +memory\.rss\.peak ' <<<"$out" || fail "memory.rs
 out=$("$wz" run --setup "echo 'two words' > made && test -f made" -- cat made 2>&1) || fail "setup with shell syntax"
 grep -q '^stdout .*: two words' <<<"$out" || fail "setup shell output"
 
+# Zero configuration: the same command again compares with its last run; any folder of the project shares the runs.
+out=$("$wz" run -- sh -c 'echo same' 2>&1) || fail "first run"
+! grep -q '^verdict: ' <<<"$out" || fail "nothing to compare with yet"
+out=$("$wz" run -- sh -c 'echo same' 2>&1) || fail "second run"
+grep -q '^verdict: ' <<<"$out" || fail "no automatic comparison"
+mkdir -p .git sub/deep
+out=$(cd sub/deep && "$wz" run --compare base -- sh -c 'echo result 42' 2>&1) || fail "run in a subfolder"
+grep -q '^stdout: identical' <<<"$out" || fail "label from another folder"
+[[ ! -e sub/deep/.wz ]] || fail "second database in a subfolder"
+[[ $(cat .wz/.gitignore) == '*' ]] || fail "the database must ignore itself in git"
+
 rc=0
 out=$("$wz" run -- sh -c 'exit 3' 2>&1) || rc=$?
 [[ $rc -eq 3 ]] || fail "exit code $rc, want 3"

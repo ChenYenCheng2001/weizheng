@@ -53,15 +53,17 @@ wz collect --label candidate --setup 'make app' --compare baseline -- ./app --in
 
 ### Use with an AI agent
 
-Let the agent measure in the shell it already has, on the same platform as the program. Put this in your project's `AGENTS.md` or `CLAUDE.md`, with your own build and run commands:
+Let the agent measure in the shell it already has, on the same platform as the program. Put this once in your personal agent instructions (for Claude Code, `~/.claude/CLAUDE.md`), or in a project's `AGENTS.md`. It names no project, build tool or folder:
 
 ```text
-Measure with `wz run` in the shell instead of `time`, repeat loops and output comparison.
-Build and measure in one command:
-  make app && wz run --label base --repeat 3 -- ./app --input sample.json
-  make app && wz run --label new --repeat 3 --compare base -- ./app --input sample.json
-Lines starting with `?` are unknowns, not zeros. Details: `wz query new`, `wz diff base new`.
+To measure a program, put `wz run --repeat 3 --` in front of the command you would run anyway, in any folder.
+Measure once before the first change and again after each one, in the same shell command as the build.
+It replaces `time`, repeat loops and output comparison: it prints time, memory, output and hot functions,
+and what changed since the last run of the same command, including whether the output is identical.
+Lines starting with `?` are unknowns, not zeros.
 ```
+
+`wz` does not guess how a project is built or run, and it has no AI in it. It runs the command it is given the way your shell would (`PATH`, `.cmd` and `.bat` files, scripts with `#!`), keeps one database per project (an existing `.wz` folder above, else the repository root), and compares with the last successful run of exactly the same command in the same folder. Add `--label` and `--compare` to choose the runs yourself.
 
 MCP is for clients without a shell: in the benchmark below it saved less than `wz run`. Configure your client to launch `wz mcp` over stdio. On Windows, point it at `wz.exe` to measure Windows programs. Use the Linux build inside WSL for Linux workloads. Available metrics depend on the platform, and the output explains missing observations.
 
@@ -88,7 +90,7 @@ One host: WSL2 Ubuntu 24.04, 16 logical CPUs, RTX 3060 Ti, GCC 13. Every run is 
 
 | How the agent uses wz | API requests | Tool calls | Context tokens | Cost | Wall time |
 |---|---|---|---|---|---|
-| `wz run` in the shell, with the snippet above | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
+| `wz run` in the shell, with an earlier snippet that named the build and run commands | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
 | MCP server | −24% · −30% | −16% · −8% | −26% · −28% | −40% · −15% | −73% · −51% |
 
 Means of 5 runs; two slow baseline runs stretch the matmul wall time (by median it is −63% and −65%). Measured before the Windows build had hot functions. Reproduce with `validation/agent/run_release.sh`.
@@ -149,15 +151,17 @@ wz collect --label candidate --setup 'make app' --compare baseline -- ./app --in
 
 ### 交給 AI agent
 
-讓 agent 在它原本就有的 shell 裡量測，並在目標程式所在的平台執行。把下面這段放進專案的 `AGENTS.md` 或 `CLAUDE.md`，換成你的建置與執行指令：
+讓 agent 在它原本就有的 shell 裡量測，並在目標程式所在的平台執行。把下面這段放進你個人的 agent 指示一次即可（Claude Code 是 `~/.claude/CLAUDE.md`），或放進專案的 `AGENTS.md`。裡面沒有專案名稱、建置工具或資料夾：
 
 ```text
-用 shell 執行 `wz run` 量測，取代 `time`、重複執行的迴圈與輸出比對。
-建置與量測寫在同一個指令：
-  make app && wz run --label base --repeat 3 -- ./app --input sample.json
-  make app && wz run --label new --repeat 3 --compare base -- ./app --input sample.json
-`?` 開頭的行是未知，不是零。細節用 `wz query new`、`wz diff base new` 查。
+要量測程式時，在原本就要執行的指令前面加上 `wz run --repeat 3 --`，在哪個資料夾都可以。
+第一次修改前量一次，之後每次修改都量一次，並和建置寫在同一個 shell 指令。
+它取代 `time`、重複執行的迴圈與輸出比對：會印出耗時、記憶體、輸出、熱點函式，
+以及和上一次執行同一個指令相比的變化，包含輸出是否相同。
+`?` 開頭的行是未知，不是零。
 ```
+
+`wz` 不會猜專案怎麼建置或執行，裡面也沒有 AI。它照你的 shell 的方式執行收到的指令（`PATH`、`.cmd` 與 `.bat`、有 `#!` 的腳本），每個專案用一個資料庫（上層已有的 `.wz` 資料夾，否則是 repository 根目錄），並和同一個資料夾裡上一次成功執行的同一個指令比較。要自己指定比較對象時，用 `--label` 與 `--compare`。
 
 MCP 適合沒有 shell 的 client：在下方的基準測試裡，它省得比 `wz run` 少。在 client 設定以 stdio 啟動 `wz mcp`。量測 Windows 程式時，請啟動原生 `wz.exe`。在 WSL 量測 Linux 程式時，請使用 Linux 版。可用的指標依平台而異，結果會說明未取得的指標。
 
@@ -184,7 +188,7 @@ MCP 適合沒有 shell 的 client：在下方的基準測試裡，它省得比 `
 
 | agent 使用 wz 的方式 | API 請求 | 工具呼叫 | Context tokens | 費用 | 總耗時 |
 |---|---|---|---|---|---|
-| shell 執行 `wz run`，加上前面的片段 | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
+| shell 執行 `wz run`，使用較早、寫有建置與執行指令的片段 | −38% · −33% | −29% · −26% | −44% · −34% | −39% · −15% | −72% · −41% |
 | MCP server | −24% · −30% | −16% · −8% | −26% · −28% | −40% · −15% | −73% · −51% |
 
 數字是 5 次的平均；baseline 有兩次特別慢，拉大了 matmul 的耗時差距（以中位數計為 −63% 與 −65%）。量測時 Windows 版還沒有熱點函式。重現方式：`validation/agent/run_release.sh`。

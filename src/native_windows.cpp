@@ -23,32 +23,6 @@ struct Handle {
   }
 };
 
-std::wstring wide(std::string_view text) {
-  if (text.empty()) return {};
-  const auto size = static_cast<int>(text.size());
-  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, nullptr, 0);
-  if (!length) throw std::runtime_error("invalid UTF-8 in process arguments");
-  std::wstring out(static_cast<std::size_t>(length), L'\0');
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, out.data(), length);
-  return out;
-}
-
-std::wstring quote(std::wstring_view arg) {
-  std::wstring out = L"\"";
-  std::size_t slashes = 0;
-  for (wchar_t c : arg) {
-    if (c == L'\\') {
-      ++slashes;
-      continue;
-    }
-    out.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
-    out += c;
-    slashes = 0;
-  }
-  out.append(slashes * 2, L'\\');
-  return out + L'"';
-}
-
 double seconds(FILETIME time) {
   ULARGE_INTEGER ticks{};
   ticks.LowPart = time.dwLowDateTime;
@@ -97,11 +71,12 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
     return out;
   };
   const auto cwd = wide(args.cwd);
-  auto executable = std::filesystem::path(wide(args.command.front()));
-  if (executable.is_relative() && executable.has_parent_path())
-    executable = std::filesystem::path(cwd) / executable;
-  std::wstring command = quote(executable.native());
-  for (std::size_t i = 1; i < args.command.size(); ++i) command += L" " + quote(wide(args.command[i]));
+  WindowsCommand command = resolve_command(args.command, cwd);
+  if (!command.error.empty()) {
+    fail(ERROR_FILE_NOT_FOUND);
+    out.error = command.error;
+    return out;
+  }
 
   SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
   Handle input{CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, OPEN_EXISTING, 0, nullptr)};
@@ -139,7 +114,7 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
   startup.StartupInfo.hStdError = error.value;
   startup.lpAttributeList = attributes;
   PROCESS_INFORMATION child{};
-  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+  if (!CreateProcessW(command.application.c_str(), command.line.data(), nullptr, nullptr, TRUE,
                       EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP, nullptr, cwd.c_str(),
                       &startup.StartupInfo, &child))
     return fail(GetLastError());

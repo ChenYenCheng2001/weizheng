@@ -1,9 +1,54 @@
 """Verify CLI and MCP against the same native target."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+
+def commands(wz, db, tmp):
+    """Whatever a shell would start, and nothing it would not."""
+    (tmp / "tool dir").mkdir()
+    (tmp / "tool dir" / "greet.cmd").write_text("@echo [%~1] %2\n@exit /b 5\n")
+    (tmp / "script").write_text("#!/usr/bin/env python\nimport sys\nprint('script', sys.argv[1])\n")
+    env = dict(os.environ, PATH=f"{tmp / 'tool dir'}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+               SECRET="expanded")
+
+    def run(*argv):
+        r = subprocess.run([wz, "run", "--db", db, "--", *argv], cwd=tmp, env=env, text=True, capture_output=True, timeout=30)
+        return r.returncode, r.stdout
+
+    code, out = run("greet", "a b", "%SECRET% & echo injected")  # .cmd on PATH, found without its extension
+    assert code == 5 and '[a b] "%SECRET% & echo injected"' in out and "expanded" not in out, (code, out)
+    code, out = run("./script", "x y")
+    assert code == 0 and "script x y" in out, (code, out)
+    code, out = run("no-such-command")
+    assert code == 127 and "command not found: no-such-command" in out, (code, out)
+    # CreateProcess alone would prefer System32 to the caller's PATH.
+    (tmp / "tool dir" / "where.cmd").write_text("@echo from PATH\n")
+    code, out = run("where")
+    assert code == 0 and "from PATH" in out, (code, out)
+
+
+def folders(wz, tmp):
+    project = tmp / "pröject"
+    (project / ".git").mkdir(parents=True)
+    (project / "a" / "b").mkdir(parents=True)
+    target = [sys.executable, "-c", "print(1)"]
+    env = {k: v for k, v in os.environ.items() if k != "WZ_DB"}
+
+    def run(cwd, *opts):
+        r = subprocess.run([wz, "run", *opts, "--", *target], cwd=cwd, env=env, text=True, capture_output=True, timeout=30,
+                           encoding="utf-8")
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        return r.stdout
+
+    assert "verdict:" not in run(project, "--label", "base")
+    assert "verdict:" in run(project)  # the same command again
+    assert "stdout: identical" in run(project / "a" / "b", "--compare", "base")
+    assert (project / ".wz" / "wz.db").exists() and not (project / "a" / "b" / ".wz").exists()
+    assert (project / ".wz" / ".gitignore").read_text().strip() == "*"
 
 
 def main():
@@ -35,6 +80,10 @@ def main():
         assert cli("collect", "--timeout", "0.05", "--", sys.executable, "-c",
                    "import time; time.sleep(5)", code=124)["status"] == "timeout"
         assert cli("collect", "--", str(Path(tmp) / "missing.exe"), code=127)["status"] == "error"
+
+        if sys.platform == "win32":
+            commands(wz, db, Path(tmp))
+        folders(wz, Path(tmp))
 
         requests = [
             ("initialize", {}),

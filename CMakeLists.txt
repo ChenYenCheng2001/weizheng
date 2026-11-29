@@ -65,7 +65,7 @@ add_library(wz_core STATIC
   src/budget.cpp src/clock.cpp src/collect.cpp src/db.cpp src/diff.cpp src/query.cpp src/cli.cpp
   src/mcp/protocol.cpp src/mcp/tools.cpp)
 if(WIN32)
-  target_sources(wz_core PRIVATE src/native_windows.cpp src/observe_windows.cpp src/profile_windows.cpp
+  target_sources(wz_core PRIVATE src/native_windows.cpp src/command_windows.cpp src/observe_windows.cpp src/profile_windows.cpp
     src/collectors/gpu.cpp src/collectors/energy.cpp)
   target_link_libraries(wz_core PRIVATE psapi iphlpapi dbghelp)
 elseif(APPLE)

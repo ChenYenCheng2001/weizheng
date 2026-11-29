@@ -16,7 +16,8 @@ const char* const kUsage =
     "wz — a mirror for coding agents (native collectors + SQLite + MCP)\n"
     "\n"
     "  wz collect [opts] -- CMD [ARGS...]   run CMD under observation, store one run\n"
-    "  wz run [opts] -- CMD [ARGS...]       same, brief report: drop-in for `time` (exit code passes through)\n"
+    "  wz run [opts] -- CMD [ARGS...]       same, brief report: drop-in for `time` (exit code passes through);\n"
+    "                                       compares with the last run of the same command\n"
     "      --label L  --compare RUN (also diff against RUN)  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
     "      --setup 'CMD ARGS'            run once before measuring, unobserved (e.g. a build)\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
@@ -27,7 +28,7 @@ const char* const kUsage =
     "  wz diff A B [--threshold 0.05] [--node KIND] [--all]\n"
     "  wz mcp                             MCP server (JSON-RPC over stdio)\n"
     "\n"
-    "  RUN: id | last | last~N | LABEL | LABEL~N     common: --db PATH (default $WZ_DB or .wz/wz.db)  --json\n";
+    "  RUN: id | last | last~N | LABEL | LABEL~N     common: --db PATH (default $WZ_DB or the project's .wz/wz.db)  --json\n";
 
 namespace {
 
@@ -129,6 +130,7 @@ int collect_cmd(Args& a, bool brief = false) {
   }
   c.command.assign(a.v.begin() + static_cast<std::ptrdiff_t>(a.i), a.v.end());
   if (c.command.empty()) throw std::invalid_argument("collect: missing command (wz collect -- CMD ...)");
+  if (brief && c.compare.empty()) c.compare = "same";  // zero configuration: what changed since the last time
   Db d(db);
   const json j = collect(d, c, Budget::cli());
   print(j, as_json, brief ? render_collect_brief : render_collect);

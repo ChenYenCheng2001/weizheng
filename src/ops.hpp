@@ -30,7 +30,7 @@ struct CollectArgs {
   int repeat = 1;
   std::vector<std::string> deep;     // deep collectors to enable ("all" = every one)
   std::vector<std::string> only;     // restrict shallow collectors (empty = all)
-  std::string compare;               // run selector: also return diff(compare, new run)
+  std::string compare;               // run selector, or "same" = last run of this command: also return the diff
   std::vector<std::string> setup;    // argv run once before measuring (e.g. a build); not observed
 };
 

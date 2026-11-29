@@ -21,6 +21,14 @@ using UniqueHandle = std::unique_ptr<void, CloseHandleDeleter>;
 
 std::vector<DWORD> job_processes(HANDLE job);
 std::string utf8(std::wstring_view text);
+std::wstring wide(std::string_view text);
+
+struct WindowsCommand {
+  std::wstring application, line;
+  std::string error;  // why there is nothing to run
+};
+WindowsCommand resolve_command(const std::vector<std::string>& argv, const std::wstring& cwd);
+
 std::optional<double> tsc_hz(int64_t tsc0, int64_t ns0);  // null where thread cycle time is not the TSC
 int64_t read_tsc();
 

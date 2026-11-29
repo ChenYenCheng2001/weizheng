@@ -19,6 +19,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -229,15 +230,22 @@ void JobObserver::finish(NativeExit& r) {
       if (acc->BasicInfo.TotalProcesses == 1 && root && QueryProcessCycleTime(root.get(), &cycles) && cycles > 0) {
         if (const auto hz = tsc_hz(s.tsc0, s.ns0)) total = static_cast<double>(cycles) / *hz;
       }
+      // Accounting charges whole 15.6 ms ticks to whatever runs when they end, so it is a sample with its own error.
+      constexpr double kTick = 1.0 / 64;
+      const double ticks = (user + system) / kTick, user_share = ticks > 0 ? user / (user + system) : 0;
+      const double split_error = kTick * std::sqrt(1 + ticks * user_share * (1 - user_share));
       if (*total > 0) {
         out.put("time.cpu", *total);
+        if (*total == user + system) out.metrics.back().error = kTick * std::sqrt(static_cast<double>(acc->BasicInfo.TotalProcesses));
         if (r.wall_ns > 0) out.put("cpu.cores.mean", *total / (static_cast<double>(r.wall_ns) / 1e9));
       } else {
         missing({"time.cpu", "cpu.cores.mean"}, Status::Unknown, "below one CPU accounting tick (15.6 ms)");
       }
       if (user + system > 0) {
-        out.put("time.cpu.user", user);
-        out.put("time.cpu.system", system);
+        for (const auto& [id, value] : {std::pair{"time.cpu.user", user}, std::pair{"time.cpu.system", system}}) {
+          out.put(id, value);
+          out.metrics.back().error = split_error;
+        }
       } else {
         missing({"time.cpu.user", "time.cpu.system"}, Status::Unknown, "below one CPU accounting tick (15.6 ms)");
       }
