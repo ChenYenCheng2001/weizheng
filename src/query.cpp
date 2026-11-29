@@ -127,7 +127,16 @@ json unknown_groups(const std::vector<MetricRow>& rows, std::vector<std::string>
       else
         for (auto& id : v) names.push_back(id);
     }
-    out.push_back({{"metrics", names}, {"status", k.first}, {"reason", k.second}});
+    json u = {{"metrics", names}, {"status", k.first}, {"reason", k.second}};
+    // "reason [via: X; needs: Y]": where the observation could come from, for whoever wants to go on.
+    if (const auto at = k.second.find(" [via: "); at != std::string::npos && k.second.back() == ']') {
+      const std::string lead = k.second.substr(at + 7, k.second.size() - at - 8);
+      const auto sep = lead.find("; needs: ");
+      u["reason"] = k.second.substr(0, at);
+      u["via"] = lead.substr(0, sep);
+      if (sep != std::string::npos) u["needs"] = lead.substr(sep + 9);
+    }
+    out.push_back(u);
   }
   return out;
 }
@@ -208,8 +217,9 @@ json summary(const Db& db, int64_t run, const Budget& b) {
     const std::string gs(g);
     if (!items.count(gs)) continue;
     json grp = {{"group", gs}, {"items", items[gs]}};
-    if (gs == "gpu" && !gpu_attributed) grp["attribution"] = "device-wide";  // other processes, idle draw
-    if (auto it = severity.find(gs); it != severity.end()) {
+    if (gs == "gpu" && !gpu_attributed) {
+      grp["attribution"] = "device-wide";  // other processes, idle draw
+    } else if (auto it = severity.find(gs); it != severity.end()) {
       grp["severity"] = it->second.first;
       grp["severity_metric"] = it->second.second;
       if (it->second.first > worst_sev) {
@@ -486,12 +496,20 @@ bool target_uses_gpu(const std::vector<MetricRow>& rows) {
   // WSL/WDDM reports no per-process GPU memory, so a rise of the whole device has to do there. A CUDA context
   // alone took 143 MiB; over 16 CPU-only runs other processes moved the device by at most 61 MiB.
   constexpr double kContextBytes = 100.0 * 1024 * 1024;
+  bool known = false;  // WDDM says per process whether it uses the GPU, so nothing has to be guessed
+  for (const auto& r : rows) {
+    if (r.status != "ok" || !r.value) continue;
+    if (r.metric == "gpu.process.memory.dedicated.sampled_max" || r.metric == "gpu.process.engine.time") {
+      known = true;
+      if (*r.value > 0) return true;
+    }
+  }
   for (const auto& r : rows) {
     if (r.status != "ok" || !r.value) continue;
     if ((r.metric == "gpu.memory.process.sampled_max" || r.metric == "cuda.kernel.count" ||
          r.metric == "cuda.memcpy.count") && *r.value > 0)
       return true;
-    if (r.metric == "gpu.memory.used.delta_max" && *r.value >= kContextBytes) return true;
+    if (!known && r.metric == "gpu.memory.used.delta_max" && *r.value >= kContextBytes) return true;
   }
   return false;
 }
@@ -751,7 +769,10 @@ std::string render_query(const json& j) {
       } else {
         for (const auto& m : u["metrics"]) ids += (ids.empty() ? "" : ",") + m.get<std::string>();
       }
-      s += "? " + ids + " " + u["status"].get<std::string>() + ": " + u["reason"].get<std::string>() + "\n";
+      s += "? " + ids + " " + u["status"].get<std::string>() + ": " + u["reason"].get<std::string>();
+      if (u.contains("via")) s += " -> " + u["via"].get<std::string>();
+      if (u.contains("needs")) s += " (needs " + u["needs"].get<std::string>() + ")";
+      s += "\n";
     }
     if (!j["off"].empty()) {
       std::string names;

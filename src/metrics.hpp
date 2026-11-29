@@ -92,6 +92,13 @@ inline constexpr MetricDef kMetrics[] = {
    Derived, 1, "gpu.memory.total", "sampled_max - baseline; other processes can contribute"},
   {"gpu.memory.process.sampled_max", "gpu.memory.used.sampled_max", "bytes", "nvml", "run", Gauge, Max, Lower,
    Sampled, 1, "gpu.memory.total", "per-process accounting; often unsupported under WSL/vGPU"},
+  // Three accounts of GPU memory that must not be mixed: NVML device use, NVML per process, WDDM per process.
+  {"gpu.process.memory.dedicated.sampled_max", "gpu", "bytes", "wddm", "run", Gauge, Max, Lower, Sampled, 1, {},
+   "Windows, any vendor: dedicated memory of the target's processes; 0 = no GPU memory seen at a sample"},
+  {"gpu.process.memory.shared.sampled_max", "gpu.process.memory.dedicated.sampled_max", "bytes", "wddm", "run", Gauge,
+   Max, Lower, Sampled, 1, {}, "Windows, any vendor: system memory the GPU uses for the target's processes"},
+  {"gpu.process.engine.time", "gpu", "s", "wddm", "run", Counter, Sum, Lower, Sampled, 1, {},
+   "Windows, any vendor: running time over all engines (3D, compute, copy, video) up to the last sample; engines overlap"},
   {"gpu.memory.total", "gpu", "bytes", "nvml", "device", Info, Last, None, Exact},
   {"gpu.util.sampled_mean", "gpu", "percent", "nvml", "device", Gauge, Mean, None, Sampled, 1, {},
    "NVML busy fraction over its own 1/6-1 s window; device-wide"},
@@ -136,8 +143,8 @@ inline constexpr MetricDef kMetrics[] = {
    "system-wide over non-loopback interfaces; not attributed to the target"},
 
   // ---- energy ----
-  {"energy.cpu.package", "energy", "J", "powercap", "system", Counter, Sum, Lower, Counted, 1, {},
-   "RAPL package domain, system-wide; usually root-only"},
+  {"energy.cpu.package", "energy", "J", "powercap", "system", Counter, Sum, Lower, Counted, 2, {},
+   "RAPL package domain of the whole system, never the target alone; Linux powercap (usually root-only), Windows Energy Meter"},
   {"energy.gpu", "energy", "J", "nvml", "device", Counter, Sum, Lower, Counted, 1, {}, "device-wide"},
 
   // ---- os ----

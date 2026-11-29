@@ -25,6 +25,7 @@
 
 #include "clock.hpp"
 #include "collectors/collector.hpp"
+#include "perf_windows.hpp"
 
 namespace wz {
 
@@ -104,6 +105,63 @@ struct Stat {
 
 constexpr const char* kNoSample = "no sample: target ended within the first interval";
 
+// "pid_1234_luid_..." of GPU counter instances
+DWORD instance_pid(const std::wstring& name) {
+  return name.compare(0, 4, L"pid_") == 0 ? static_cast<DWORD>(wcstoul(name.c_str() + 4, nullptr, 10)) : 0;
+}
+
+// GPU memory and engine time of the job's processes, as WDDM accounts them.
+struct GpuProcess {
+  PerfCounter dedicated{kGpuProcessMemory, kGpuDedicatedUsage}, shared{kGpuProcessMemory, kGpuSharedUsage},
+      running{kGpuEngine, kGpuRunningTime};
+  double dedicated_max = 0, shared_max = 0;
+  std::map<std::wstring, long long> engine;  // last seen value per process and engine: they vanish with the process
+  int64_t memory_samples = 0, engine_samples = 0;
+
+  void sample(const std::set<DWORD>& pids) {
+    auto total = [&](PerfCounter& c) -> std::optional<double> {
+      const auto values = c.read();
+      if (!values) return std::nullopt;
+      double sum = 0;
+      for (const auto& [name, v] : *values)
+        if (pids.count(instance_pid(name))) sum += static_cast<double>(v);
+      return sum;
+    };
+    const auto d = total(dedicated), s = total(shared);
+    if (d && s) {
+      dedicated_max = std::max(dedicated_max, *d);
+      shared_max = std::max(shared_max, *s);
+      ++memory_samples;
+    }
+    if (const auto values = running.read()) {
+      for (const auto& [name, v] : *values)
+        if (v > 0 && pids.count(instance_pid(name))) engine[name] = std::max(engine[name], v);
+      ++engine_samples;
+    }
+  }
+
+  void finish(Output& out, bool sampled) {
+    constexpr const char* kNoSet = "this system has no WDDM GPU counters";
+    auto none = [&](const char* id) {
+      out.missing(id, sampled ? Status::Unsupported : Status::Unknown, sampled ? kNoSet : kNoSample);
+    };
+    if (memory_samples > 0) {
+      out.put("gpu.process.memory.dedicated.sampled_max", dedicated_max, {}, memory_samples);
+      out.put("gpu.process.memory.shared.sampled_max", shared_max, {}, memory_samples);
+    } else {
+      none("gpu.process.memory.dedicated.sampled_max");
+      none("gpu.process.memory.shared.sampled_max");
+    }
+    if (engine_samples > 0) {
+      double ticks = 0;
+      for (const auto& [name, v] : engine) ticks += static_cast<double>(v);
+      out.put("gpu.process.engine.time", ticks / 1e7, {}, engine_samples);
+    } else {
+      none("gpu.process.engine.time");
+    }
+  }
+};
+
 }  // namespace
 
 struct JobObserver::Impl {
@@ -112,6 +170,8 @@ struct JobObserver::Impl {
   NativeObserve what;
   Context ctx;
   CollectorPtr gpu, energy;
+  std::unique_ptr<GpuProcess> gpu_process;
+  int64_t samples = 0;
   std::map<DWORD, UniqueHandle> open;  // job processes seen so far
   std::map<DWORD, std::pair<DWORD, std::string>> procs;  // pid -> parent pid, image name
   std::map<DWORD, int64_t> first_seen;
@@ -158,7 +218,10 @@ JobObserver::JobObserver(HANDLE job, DWORD root_pid, const NativeObserve& what) 
   s.ctx.root = static_cast<pid_t>(root_pid);
   s.ctx.interval_ns = what.interval_ns;
   s.ctx.max_nodes = what.max_nodes;
-  if (s.on("gpu")) s.gpu = make_gpu_collector();
+  if (s.on("gpu")) {
+    s.gpu = make_gpu_collector();
+    s.gpu_process = std::make_unique<GpuProcess>();
+  }
   if (s.on("energy")) s.energy = make_energy_collector();
   if (s.gpu) s.gpu->start(s.ctx);
   if (s.energy) s.energy->start(s.ctx);
@@ -172,6 +235,7 @@ void JobObserver::sample(int64_t t) {
   const auto list = job_processes(s.job);
   const std::set<DWORD> pids(list.begin(), list.end());
   if (pids.empty()) return;
+  ++s.samples;
   double rss = 0;
   for (const DWORD pid : pids) {
     auto it = s.open.find(pid);
@@ -208,6 +272,7 @@ void JobObserver::sample(int64_t t) {
     s.ctx.tree.clear();
     for (const DWORD pid : pids) s.ctx.tree.push_back({static_cast<pid_t>(pid), 0});
     s.gpu->sample(s.ctx, t);
+    s.gpu_process->sample(pids);
   }
 }
 
@@ -266,7 +331,7 @@ void JobObserver::finish(NativeExit& r) {
     }
     if (acc) out.put("memory.page_faults", static_cast<double>(acc->BasicInfo.TotalPageFaultCount));
     missing({"memory.page_faults.major", "memory.page_faults.minor"}, Status::Unsupported,
-            "Windows counts soft and hard faults of a process together");
+            "Windows counts soft and hard faults of a process together [via: wz on Linux, or WPR; needs: administrator for WPR]");
     missing({"memory.swap.sampled_max"}, Status::Unsupported, "Windows reports no per-process swap");
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof ms;
@@ -283,7 +348,7 @@ void JobObserver::finish(NativeExit& r) {
       out.put("io.write.syscalls", static_cast<double>(acc->IoInfo.WriteOperationCount));
     }
     missing({"io.read.bytes", "io.write.bytes"}, Status::Unsupported,
-            "storage-layer bytes per process need an administrator ETW session; see io.*.chars");
+            "requested bytes are in io.*.chars [via: WPR disk I/O; needs: administrator]");
   }
 
   if (s.on("os")) {
@@ -292,7 +357,7 @@ void JobObserver::finish(NativeExit& r) {
     if (s.threads.n > 0) out.put("os.threads.sampled_max", s.threads.max, {}, s.threads.n);
     else missing({"os.threads.sampled_max"}, Status::Unknown, kNoSample);
     missing({"os.context_switches.voluntary", "os.context_switches.involuntary"}, Status::Unsupported,
-            "Windows does not split a process's context switches by cause");
+            "Windows keeps no such count per process [via: WPR CPU scheduling; needs: administrator]");
     auto ref = [&](DWORD pid) { return NodeRef{"process", std::to_string(pid) + ":0"}; };
     std::size_t emitted = 0;
     for (const auto& [pid, info] : s.procs) {
@@ -314,12 +379,15 @@ void JobObserver::finish(NativeExit& r) {
       missing({"network.rx.bytes", "network.tx.bytes"}, Status::Error, "interface table unreadable");
     }
   }
-  if (s.gpu) s.gpu->finish(s.ctx, out);
+  if (s.gpu) {
+    s.gpu->finish(s.ctx, out);
+    s.gpu_process->finish(out, s.samples > 0);
+  }
   if (s.energy) s.energy->finish(s.ctx, out);
   if (s.on("instruction"))
     missing({"instruction.count", "instruction.cycles", "instruction.ipc", "instruction.branch.misses",
              "instruction.branch.miss_ratio", "instruction.cache.misses", "instruction.cache.miss_ratio"},
-            Status::Unsupported, "hardware counters need a kernel driver or an administrator ETW session on Windows");
+            Status::Unsupported, "no unprivileged access to hardware counters [via: wz on Linux, or WPR; needs: administrator for WPR]");
 }
 
 void describe_windows(json& env) {

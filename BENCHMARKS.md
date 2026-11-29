@@ -76,6 +76,8 @@ Programs with a known answer, checked in CI.
 | touch 256 MiB | ≥ 256 MiB peak | 260 MiB |
 | 4 child processes, 0.4 s each | 1.6 s CPU | 1.73 s (includes `cmd.exe`) |
 | sleep 300 ms | no CPU time | 3 ms |
+| 256 MiB of D3D11 buffers | ≥ 256 MiB of GPU memory, engine time | 265 MiB, 0.11 s |
+| a program without GPU | 0 | 0 B, 0 s |
 
 At the released 100 Hz, half a second of CPU gives about 50 samples, and a function's share can be off by more than 10 points.
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(weizheng VERSION 0.2.1 DESCRIPTION "A mirror for coding agents" LANGUAGES C CXX)
+project(weizheng VERSION 0.3.0 DESCRIPTION "A mirror for coding agents" LANGUAGES C CXX)
 
 if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE))
   message(FATAL_ERROR "weizheng supports Linux, Windows, and macOS.")
@@ -65,7 +65,7 @@ add_library(wz_core STATIC
   src/budget.cpp src/clock.cpp src/collect.cpp src/db.cpp src/diff.cpp src/query.cpp src/cli.cpp
   src/mcp/protocol.cpp src/mcp/tools.cpp)
 if(WIN32)
-  target_sources(wz_core PRIVATE src/native_windows.cpp src/command_windows.cpp src/observe_windows.cpp src/profile_windows.cpp
+  target_sources(wz_core PRIVATE src/native_windows.cpp src/command_windows.cpp src/observe_windows.cpp src/perf_windows.cpp src/profile_windows.cpp
     src/collectors/gpu.cpp src/collectors/energy.cpp)
   target_link_libraries(wz_core PRIVATE psapi iphlpapi dbghelp)
 elseif(APPLE)

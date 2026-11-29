@@ -16,7 +16,7 @@
 - **Any command works:** programs, `npm test`, `python job.py`, scripts. `wz` starts what your shell would. For pipes and `&&`, use `wz run -- sh -c '...'`.
 - **The exit code is the program's**, so `wz run` can replace `time` in a script.
 - **A `trade-off` verdict** means something got better and something got worse. The worse lines come first.
-- **Lines starting with `?` are unknown**, with the reason. They are never zero.
+- **Lines starting with `?` are unknown**, with the reason and, after `->`, where the observation could come from. They are never zero.
 - **Where runs are kept:** `.wz/wz.db` in an existing `.wz` folder above you, else in the repository root. Git ignores it.
 
 ## What it records
@@ -27,6 +27,8 @@
 | Hot functions | ✓ 100 Hz | ✓ 1 kHz | |
 | Memory and cores over time, page faults, processes, threads, network, I/O | ✓ | ✓ | |
 | NVIDIA GPU memory, utilization, power, energy | ✓ | ✓ | |
+| GPU memory and engine time of the program, any vendor | ✓ | | |
+| CPU package energy (whole system) | where the machine reports it | usually root only | |
 | Hardware counters, heap probe | | ✓ | |
 | CUDA kernels and copies | | built with CUPTI only | |
 

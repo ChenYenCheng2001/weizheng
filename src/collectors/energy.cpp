@@ -6,6 +6,9 @@
 
 #include "collector.hpp"
 #include "nvml.hpp"
+#ifdef _WIN32
+#include "../perf_windows.hpp"
+#endif
 
 namespace wz {
 namespace {
@@ -20,6 +23,10 @@ struct RaplRead {
 };
 
 RaplRead read_rapl(const std::string& file) {
+#ifdef _WIN32
+  if (const auto j = package_energy_joules(); j && file == "energy_uj") return {*j * 1e6, Status::Ok, {}};
+  return {std::nullopt, Status::Unsupported, "this machine reports no RAPL package to the Energy Meter counters"};
+#else
   std::ifstream f(std::string(kRapl) + "/" + file);
   if (!f) {
     const int e = errno;
@@ -30,6 +37,7 @@ RaplRead read_rapl(const std::string& file) {
   f >> v;
   if (!f) return {std::nullopt, Status::Error, "unreadable RAPL counter"};
   return {v, Status::Ok, {}};
+#endif
 }
 
 class EnergyCollector final : public Collector {
@@ -58,7 +66,8 @@ class EnergyCollector final : public Collector {
       double d = end.uj.value_or(*rapl0_.uj) - *rapl0_.uj;
       if (d < 0)
         if (auto range = read_rapl("max_energy_range_uj"); range.uj) d += *range.uj;  // counter wrapped
-      if (end.uj) out.put("energy.cpu.package", d / 1e6);
+      if (end.uj && d == 0) out.missing("energy.cpu.package", Status::Unknown, "counter not updated during the run");
+      else if (end.uj) out.put("energy.cpu.package", d / 1e6);
       else out.missing("energy.cpu.package", end.status, end.reason);
     }
     Nvml& nv = Nvml::get();
