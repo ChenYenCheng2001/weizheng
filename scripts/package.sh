@@ -12,9 +12,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 cmake --install "$build_dir" --prefix "$work/$name" --strip >&2
-for f in README.md README.zh-TW.md BENCHMARKS.md LICENSE AGENTS.md; do
-  if [[ -f "$root/$f" ]]; then cp "$root/$f" "$work/$name/"; fi
-done
+cp "$root"/README*.md "$root"/{GUIDE.md,BENCHMARKS.md,LICENSE} "$work/$name/"
+cp -r "$root/agent" "$work/$name/"
 
 mkdir -p "$out_dir"
 tar -C "$work" -czf "$out_dir/$name.tar.gz" "$name"

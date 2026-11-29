@@ -14,13 +14,19 @@ Change against an agent without wz, mean of 5 (matmul · hotspot):
 
 | How the agent uses wz | API requests | Tool calls | Context tokens | Cost | Wall time |
 |---|---|---|---|---|---|
-| `wz run` in the shell, with the README snippet in `CLAUDE.md` | −49% · −30% | −41% · −24% | −56% · −29% | −51% · −10% | −59% · −36% |
+| `wz run` in the shell, with the agent text in `CLAUDE.md` | −49% · −30% | −41% · −24% | −56% · −29% | −51% · −10% | −59% · −36% |
 | MCP server | −41% · −27% | −22% · −21% | −46% · −22% | −43% · −10% | −56% · −50% |
 
-- Differences in API requests and context tokens hold up in a permutation test (p < 0.05, not corrected for several comparisons). On hotspot, those in cost and tool calls do not, nor does the wall time of `wz run`; on matmul, the MCP arm's tool calls do not.
+- Which of these can be told from chance with 5 runs per cell? Permutation test of `wz run` against the baseline, not corrected for several comparisons. Above p = 0.05, do not rely on the difference:
+
+| p, matmul · hotspot | API requests | Tool calls | Context tokens | Cost | Wall time |
+|---|---|---|---|---|---|
+| Round 8 | 0.008 · 0.032 | 0.007 · **0.071** | 0.008 · 0.033 | 0.007 · **0.39** | 0.007 · **0.099** |
+| Round 7 | 0.016 · 0.016 | **0.12** · **0.056** | 0.008 · 0.015 | 0.007 · **0.12** | 0.007 · 0.015 |
+
 - `wz run` against MCP: less context in all four cells of rounds 7 and 8, significant only for matmul in round 7.
 - The speedups reached do not differ significantly.
-- The snippet's sentence about building was reworded after this round, because one run put the build inside the measurement.
+- The agent text (now `agent/wz.md`) was in the README; its sentence about building was reworded after this round, because one run put the build inside the measurement.
 - Two small tasks, one model, one host. Read the numbers as indications.
 
 Round 7 used the same setup, with a snippet that named the build and run commands and a Windows build without hot functions. Context tokens: −44% · −34% for `wz run`, −26% · −28% for MCP. 30/30 passed.

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # P4 controlled experiment with wz used exactly as released: the agent and the program run natively on this
-# host, wz is an installed copy on PATH, and nothing but the README tells the agent about it.
+# host, wz is an installed copy on PATH, and nothing else tells the agent about it.
 #   baseline  no wz on PATH
-#   wzrun     wz on PATH; the project's CLAUDE.md holds the README's agent snippet, unchanged
-#   wz        wz on PATH; the project's .mcp.json launches `wz mcp`, as the README says
+#   wzrun     wz on PATH; the project's CLAUDE.md holds agent/wz.md, the text the installer gives the agent
+#   wz        wz on PATH; the project's .mcp.json launches `wz mcp`, as GUIDE.md says
 # The prompt is the task alone, the same for every arm. Nothing personal reaches the agent: no user settings or
 # plugins, no ~/.claude/CLAUDE.md, no auto memory, no CLAUDE_* variables of a parent session. Workspaces go in
 # WORK_DIR, which Claude Code must already trust, or it will not read the project's CLAUDE.md.
@@ -31,10 +31,6 @@ header=task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write
 [[ $(head -n 1 "$csv" | tr -d '\r') == "$header" ]] || { echo "$csv has other columns; use a new file"; exit 2; }
 archive=${csv%.csv}.transcripts && mkdir -p "$archive"  # raw evidence behind every row
 
-snippet() {  # the README's agent block, word for word: it names no project, build tool or folder
-  awk '/^```text/ { on = 1; next } /^```/ { if (on) exit } on' "$here/../../README.md"
-}
-
 one() {  # task arm trial
   local task=$1 arm=$2 trial=$3 ws path start dur verdict pass speedup rss usage requests
   ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
@@ -44,7 +40,7 @@ one() {  # task arm trial
   path=$PATH
   echo '{"mcpServers":{}}' >"$ws/.mcp.json"
   if [[ $arm != baseline ]]; then path=$prefix/bin:$PATH; fi
-  if [[ $arm == wzrun ]]; then snippet >"$ws/CLAUDE.md"; fi
+  if [[ $arm == wzrun ]]; then cp "$here/../../agent/wz.md" "$ws/CLAUDE.md"; fi
   if [[ $arm == wz ]]; then
     echo '{"mcpServers":{"wz":{"command":"wz","args":["mcp"]}}}' >"$ws/.mcp.json"
     tools+=(mcp__wz__collect mcp__wz__query mcp__wz__diff)
