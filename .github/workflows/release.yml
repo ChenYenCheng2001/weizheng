@@ -69,7 +69,8 @@ jobs:
           set -euo pipefail
           name="weizheng-${WZ_VERSION#v}-$WZ_TARGET"
           cmake --install build/native --config Release --prefix "dist/$name"
-          cp LICENSE README.md README.zh-TW.md BENCHMARKS.md "dist/$name/"
+          cp LICENSE README*.md GUIDE.md BENCHMARKS.md "dist/$name/"
+          cp -r agent "dist/$name/"
           exe="dist/$name/bin/wz"
           if [[ "$RUNNER_OS" == Windows ]]; then exe+=".exe"; fi
           out="$("$exe" --version)"

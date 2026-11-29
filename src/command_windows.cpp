@@ -108,9 +108,9 @@ std::string first_bytes(const fs::path& p, std::size_t n) {
   return s;
 }
 
-bool is_file(const fs::path& p) {
-  std::error_code ec;
-  return fs::is_regular_file(p, ec);
+bool is_file(const fs::path& p) {  // std::filesystem does not see app execution aliases (Python from the Store) as files
+  const DWORD a = GetFileAttributesW(p.c_str());
+  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 // name, name.exe, name.cmd, ... in one place. Empty when there is nothing to run.
