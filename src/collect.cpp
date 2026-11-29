@@ -556,7 +556,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
     if (rep.status == "error")
       rep.out.missing(id, Status::Unknown, "target failed to start or complete measurement");
     else if (collector == "alloc" || collector == "cuda")
-      rep.out.missing(id, Status::Unsupported, "deep collector '" + std::string(collector) + "' is Linux-only");
+      rep.out.missing(id, Status::Unsupported, "deep collector '" + std::string(collector) + "' is Linux-only [via: wz on Linux or WSL]");
     else if (id != "time.wall" && !settings.value(std::string(collector), true))
       rep.out.missing(id, Status::NotCollected, "collector off (--only)");
     else if (observed == observations.end())

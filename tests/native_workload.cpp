@@ -1,5 +1,14 @@
 // Portable workloads with a known answer for native_fidelity.py (wz-bench is Linux-only).
 //   native_workload cpu THREADS MS | mem MB MS | io MB FILE | spawn CHILDREN MS | hot MS | threads N MS | idle MS
+//   native_workload gpu MB MS    (D3D11 buffers copied back and forth; exit 3 = no hardware GPU)
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <d3d11.h>
+#include <windows.h>
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -26,6 +35,34 @@ void spin(long ms) {
     for (int i = 0; i < 10000; ++i) g_sink = g_sink * 1.0000001 + 1e-9;
 }
 }  // namespace
+
+#ifdef _WIN32
+int gpu(long mb, long ms) {
+  const HMODULE dll = LoadLibraryW(L"d3d11.dll");
+  const auto create = dll ? reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(reinterpret_cast<void*>(GetProcAddress(dll, "D3D11CreateDevice"))) : nullptr;
+  ID3D11Device* device = nullptr;
+  ID3D11DeviceContext* context = nullptr;
+  if (!create || FAILED(create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)))
+    return 3;
+  std::vector<ID3D11Buffer*> buffers;
+  for (long left = mb; left > 0; left -= 64) {
+    D3D11_BUFFER_DESC d{};
+    d.ByteWidth = 64u << 20;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    ID3D11Buffer* b = nullptr;
+    if (FAILED(device->CreateBuffer(&d, nullptr, &b))) return 3;
+    buffers.push_back(b);
+  }
+  const auto end = Clock::now() + std::chrono::milliseconds(ms);
+  while (Clock::now() < end) {
+    for (std::size_t i = 0; i < buffers.size(); ++i) context->CopyResource(buffers[i], buffers[(i + 1) % buffers.size()]);
+    context->Flush();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return 0;
+}
+#endif
 
 // Same loop body, 3:1 iterations; different constants so that they are not folded into one function.
 NOINLINE void hot_a() {
@@ -78,6 +115,10 @@ int main(int argc, char** argv) {
     for (long i = 0; i < number(2); ++i)
       v.emplace_back([&] { std::this_thread::sleep_for(std::chrono::milliseconds(number(3))); });
     for (auto& t : v) t.join();
+#ifdef _WIN32
+  } else if (mode == "gpu") {
+    return gpu(number(2), number(3));
+#endif
   } else if (mode == "idle") {
     std::this_thread::sleep_for(std::chrono::milliseconds(number(2)));
   } else {

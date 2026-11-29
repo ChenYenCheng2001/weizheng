@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <set>
@@ -97,12 +98,21 @@ std::string Nvml::err(int rc) const {
 
 namespace {
 
-constexpr std::string_view kOwn[] = {
+constexpr std::string_view kNvml[] = {
     "gpu.memory.used.sampled_max", "gpu.memory.used.baseline", "gpu.memory.used.delta_max",
     "gpu.memory.process.sampled_max", "gpu.memory.total",       "gpu.util.sampled_mean",
     "gpu.util.sampled_max",           "gpu.mem_util.sampled_mean", "gpu.power.sampled_mean",
     "gpu.power.limit",                "gpu.temp.sampled_max",   "gpu.clock.sm.sampled_mean",
     "gpu.throttle.ratio"};
+constexpr std::string_view kWddm[] = {"gpu.process.memory.dedicated.sampled_max", "gpu.process.memory.shared.sampled_max",
+                                      "gpu.process.engine.time"};
+constexpr auto kOwn = [] {
+  std::array<std::string_view, std::size(kNvml) + std::size(kWddm)> all{};
+  std::size_t n = 0;
+  for (auto m : kNvml) all[n++] = m;
+  for (auto m : kWddm) all[n++] = m;
+  return all;
+}();
 
 struct Acc {
   double sum = 0, max = -INFINITY;
@@ -203,9 +213,12 @@ class GpuCollector final : public Collector {
   }
 
   void finish(const Context&, Output& out) override {
+#ifndef _WIN32  // on Windows JobObserver records them
+    for (auto m : kWddm) out.missing(std::string(m), Status::Unsupported, "WDDM counters exist on Windows only");
+#endif
     Nvml& nv = Nvml::get();
     if (!nv.ok) {
-      for (auto m : kOwn) out.missing(std::string(m), Status::Unsupported, nv.error);
+      for (auto m : kNvml) out.missing(std::string(m), Status::Unsupported, nv.error);
       return;
     }
     for (std::size_t i = 0; i < devs_.size(); ++i) {
@@ -239,11 +252,15 @@ class GpuCollector final : public Collector {
     }
     for (const auto& e : series_) out.sample(e.name, e.t, e.v, e.node);
     if (proc_matched_) out.put("gpu.memory.process.sampled_max", proc_max_);
+#ifdef _WIN32
+    else out.missing("gpu.memory.process.sampled_max", Status::Unsupported, "NVML has none under WDDM; see gpu.process.memory.*");
+#else
     else if (proc_err_) out.missing("gpu.memory.process.sampled_max", status_of(proc_err_), "per-process GPU memory: " + nv.err(proc_err_));
     else
       out.missing("gpu.memory.process.sampled_max", Status::Unknown,
                   proc_listed_ ? "no target process in NVML process list (no GPU use, or PID namespace differs)"
                                : "no sample: target ended within the first interval");
+#endif
   }
 
  private:

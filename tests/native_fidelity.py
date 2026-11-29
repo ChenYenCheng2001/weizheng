@@ -17,7 +17,8 @@ class Run:
     def __init__(self, wz, db, args, options=()):
         out = subprocess.run([wz, "collect", "--db", db, "--json", *options, "--", *args],
                              text=True, capture_output=True, timeout=60)
-        assert out.returncode == 0, (args, out.stdout, out.stderr)
+        self.code = out.returncode
+        assert out.returncode in (0, 3), (args, out.stdout, out.stderr)
         self.id = json.loads(out.stdout)["run"]
         sql = ("SELECT m.metric_id, n.kind, n.name, m.value, m.status, m.reason FROM metrics m "
                f"JOIN nodes n ON n.id = m.node_id WHERE m.run_id = {self.id}")
@@ -95,6 +96,26 @@ def main():
         in_range("hot: hot_b", r, "instruction.profile.self_ratio", 0.17, 0.33, "function", "hot_b")
         in_range("hot: symbolized", r, "instruction.profile.unresolved_ratio", 0, 0.1)
         explicit("hot: no PMU", r, "instruction.ipc")
+
+        # CPU package energy: a whole-system meter, or an explicit unknown where the machine has none.
+        r = run("cpu", 4, 1500)
+        if r.get("energy.cpu.package")[1] == "ok":
+            in_range("energy: 1.5 s of four busy threads", r, "energy.cpu.package", 5, 600)
+        else:
+            explicit("energy: no meter", r, "energy.cpu.package")
+        dedicated = r.get("gpu.process.memory.dedicated.sampled_max")
+        if dedicated[1] == "ok":
+            in_range("gpu: a CPU program uses none", r, "gpu.process.memory.dedicated.sampled_max", 0, 0)
+            in_range("gpu: a CPU program runs no engine", r, "gpu.process.engine.time", 0, 0)
+        else:
+            explicit("gpu: no WDDM counters", r, "gpu.process.memory.dedicated.sampled_max")
+
+        r = run("gpu", 256, 1200)
+        if r.code == 3 or dedicated[1] != "ok":
+            print("skip gpu: no hardware GPU or no WDDM counters")
+        else:
+            in_range("gpu: 256 MiB of buffers", r, "gpu.process.memory.dedicated.sampled_max", 256 * MIB, 400 * MIB)
+            in_range("gpu: copies run on an engine", r, "gpu.process.engine.time", 0.01, 10)
 
         r = run("cpu", 4, 500)
         in_range("cpu: every thread is profiled", r, "instruction.profile.samples", 80, 220)

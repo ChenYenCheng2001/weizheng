@@ -179,6 +179,17 @@ static void attribution_and_headline() {
   CHECK(j["headline"][1]["metric"] == "memory.rss.peak" && j["headline"][1]["class"] == "unchanged");
   CHECK(render_change(j["headline"][1]).rfind("same    memory.rss.peak", 0) == 0);
 
+  // WDDM counters replace the guess: 0 means no GPU use, however much the device moved.
+  synthetic_run(db, "wddm_none", {{"time.wall", 1.0, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                  {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                  {"gpu.memory.used.delta_max", 900 * mib, "ok"},
+                                  {"gpu.process.memory.dedicated.sampled_max", 0, "ok"}});
+  CHECK(gpu_group(summary_of("wddm_none"))["attribution"] == "device-wide");
+  synthetic_run(db, "wddm_used", {{"time.wall", 1.0, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                  {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                  {"gpu.process.memory.dedicated.sampled_max", 20 * mib, "ok"}});
+  CHECK(gpu_group(summary_of("wddm_used")).contains("severity"));
+
   // Ratios never decide: a faster program with a worse branch miss ratio and IPC is an improvement.
   synthetic_run(db, "ratio_base", {{"time.wall", 2.0, "ok"}, {"instruction.ipc", 1.2, "ok"},
                                    {"instruction.branch.miss_ratio", 0.001, "ok"}});
