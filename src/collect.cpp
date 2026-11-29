@@ -601,6 +601,9 @@ Output merge(std::vector<Rep>& reps) {
       double ss = 0;
       for (double x : ok) ss += (x - mean) * (x - mean);
       m.error = std::sqrt(ss / static_cast<double>(ok.size() - 1));
+      // A few repetitions can agree by chance; they are never more exact than the instrument.
+      for (auto* v : vals)
+        if (v->status == Status::Ok && v->error) m.error = std::max(*m.error, *v->error);
     }
     m.reason = static_cast<int64_t>(ok.size()) < n_reps
                    ? std::to_string(ok.size()) + "/" + std::to_string(n_reps) + " repetitions observed" +
