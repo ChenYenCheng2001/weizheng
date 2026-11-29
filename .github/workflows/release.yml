@@ -21,7 +21,7 @@ jobs:
           # Oldest supported glibc baseline = the runner image used to build.
           - { target: linux-x86_64, os: ubuntu-22.04 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Ninja
         run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
 
@@ -56,7 +56,7 @@ jobs:
         include:
           - { target: windows-x86_64, os: windows-2025, extension: zip }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - run: cmake --build build/native --config Release --parallel 2
       - run: ctest --test-dir build/native -C Release --output-on-failure
