@@ -41,12 +41,14 @@ El mismo agente (Claude Code, Haiku) en las mismas tareas de optimización:
 
 | | sin `wz` | con `wz` | |
 |---|---|---|---|
-| Tokens de contexto, `matmul` | 169 892 | 73 994 | **−56%** |
-| Tokens de contexto, `hotspot` | 117 497 | 83 103 | **−29%** |
-| Peticiones a la API, `matmul` | 8,2 | 4,2 | **−49%** |
-| Peticiones a la API, `hotspot` | 6,6 | 4,6 | **−30%** |
+| Tokens de contexto, `matmul` | 143 327 | 74 001 | **−48%** |
+| Tokens de contexto, `hotspot` | 146 609 | 71 951 | **−51%** |
+| Peticiones a la API, `matmul` | 7,1 | 4,2 | **−42%** |
+| Peticiones a la API, `hotspot` | 8,0 | 4,0 | **−50%** |
+| Tiempo total, `matmul` | 123 s | 37 s | **−70%** |
+| Tiempo total, `hotspot` | 46 s | 19 s | **−60%** |
 
-Media de 5 ejecuciones, todas con p < 0,05. Otra ronda dio el mismo resultado y todas las soluciones pasaron una comprobación independiente. Dos tareas pequeñas, un solo modelo: [método y límites (en inglés)](BENCHMARKS.md).
+Media de 6 ejecuciones (7 en `matmul` sin `wz`), v0.3.0. El plan se fijó antes de la primera ejecución y cada diferencia tiene p < 0,05 tras la corrección de Holm. Un límite de uso la detuvo en 25 de 80 ejecuciones; todas las que terminaron pasaron una comprobación independiente. Las aceleraciones logradas no difieren significativamente, pero `matmul` alcanzó 11,0× con `wz` y 15,7× sin él (p = 0,35), así que parte del tiempo ahorrado puede ser optimización no hecha. Una ronda anterior coincidió en tokens y peticiones. Dos tareas pequeñas, un solo modelo, un solo equipo: [método y límites (en inglés)](BENCHMARKS.md).
 
 - **Preciso:** se comprueba en cada commit con programas de respuesta conocida.
 - **Ligero:** un cálculo tarda menos de un 1% más (medido en Windows).

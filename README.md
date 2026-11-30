@@ -41,12 +41,14 @@ The same agent (Claude Code, Haiku) on the same optimization tasks:
 
 | | without | with `wz` | |
 |---|---|---|---|
-| Context tokens, `matmul` | 169,892 | 73,994 | **−56%** |
-| Context tokens, `hotspot` | 117,497 | 83,103 | **−29%** |
-| API requests, `matmul` | 8.2 | 4.2 | **−49%** |
-| API requests, `hotspot` | 6.6 | 4.6 | **−30%** |
+| Context tokens, `matmul` | 143,327 | 74,001 | **−48%** |
+| Context tokens, `hotspot` | 146,609 | 71,951 | **−51%** |
+| API requests, `matmul` | 7.1 | 4.2 | **−42%** |
+| API requests, `hotspot` | 8.0 | 4.0 | **−50%** |
+| Wall time, `matmul` | 123 s | 37 s | **−70%** |
+| Wall time, `hotspot` | 46 s | 19 s | **−60%** |
 
-Means of 5 runs, each p < 0.05. A separate round gave the same picture, and every solution passed an independent check. Two small tasks, one model: [method and limits](BENCHMARKS.md).
+Means of 6 runs (7 for `matmul` without `wz`), v0.3.0. The plan was fixed before the first run; every difference has p < 0.05 after Holm correction. A usage limit stopped it at 25 of 80 runs, and every run that finished passed an independent check. The speedups reached do not differ significantly, but `matmul` got 11.0× with `wz` and 15.7× without (p = 0.35), so part of the time saved may be optimization not done. An earlier round agreed on tokens and requests. Two small tasks, one model, one machine: [method and limits](BENCHMARKS.md).
 
 - **Accurate:** checked against programs with known answers on every commit.
 - **Light:** under 1% slower on a computation, measured on Windows.
