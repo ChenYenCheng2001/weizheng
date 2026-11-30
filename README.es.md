@@ -41,16 +41,18 @@ El mismo agente (Claude Code, Haiku) en las mismas tareas de optimización:
 
 | | sin `wz` | con `wz` | |
 |---|---|---|---|
-| Tokens de contexto, `matmul` | 143 327 | 74 001 | **−48%** |
-| Tokens de contexto, `hotspot` | 146 609 | 71 951 | **−51%** |
-| Peticiones a la API, `matmul` | 7,1 | 4,2 | **−42%** |
-| Peticiones a la API, `hotspot` | 8,0 | 4,0 | **−50%** |
-| Tiempo total, `matmul` | 123 s | 37 s | **−70%** |
-| Tiempo total, `hotspot` | 46 s | 19 s | **−60%** |
+| Tokens de contexto, `matmul` | 171 842 | 83 135 | **−52%** |
+| Tokens de contexto, `hotspot` | 135 443 | 85 121 | **−37%** |
+| Peticiones a la API, `matmul` | 8,2 | 4,6 | **−44%** |
+| Peticiones a la API, `hotspot` | 7,5 | 4,7 | **−38%** |
+| Tiempo total, `matmul` | 107 s | 49 s | **−54%** |
+| Tiempo total, `hotspot` | 45 s | 28 s | **−39%** |
 
-Parte de ese tiempo es **comprobar menos**: sin `wz`, los agentes probaron otras entradas en 6 de 6 ejecuciones de `hotspot`; con él, en 0 de 6. Todos los programas terminados fueron correctos con entradas que nadie pidió. Todavía [no se ha comparado](BENCHMARKS.md) con un agente con otras herramientas y las mismas reglas.
+**Mucho de esto probablemente no es propio de `wz`.** Un agente con hyperfine, una pequeña utilidad de memoria y reglas hechas para ellos necesitó casi lo mismo ([ronda 14, en inglés](BENCHMARKS.md), 20 ejecuciones por brazo): con `wz` el contexto y las peticiones fueron un 12–14% menores, no se aprecia diferencia de tiempo y ninguna de las seis diferencias se sostiene tras la corrección. Gran parte del ahorro parece venir de decirle al agente cómo medir; `wz` lo trae en una sola instalación, con memoria, funciones calientes y comparación de salidas incluidas.
 
-Media de 6 ejecuciones (7 en `matmul` sin `wz`), v0.3.0. El plan se fijó antes de la primera ejecución y cada diferencia tiene p < 0,05 tras la corrección de Holm. Un límite de uso la detuvo en 25 de 80 ejecuciones; todas las que terminaron pasaron una comprobación independiente. Las aceleraciones logradas no difieren significativamente, pero `matmul` alcanzó 11,0× con `wz` y 15,7× sin él (p = 0,35), así que parte del tiempo ahorrado puede ser optimización no hecha. Una ronda anterior coincidió en tokens y peticiones. Dos tareas pequeñas, un solo modelo, un solo equipo: [método y límites (en inglés)](BENCHMARKS.md).
+Parte de ese tiempo es **comprobar menos**: sin `wz`, los agentes probaron otras entradas en 17 de 20 ejecuciones de `hotspot`; con él, en 5 de 20. Todos los programas terminados fueron correctos con entradas que nadie pidió.
+
+Media de 20 ejecuciones, v0.4.0, Windows. «Sin `wz`» significa sin reglas, con hyperfine instalado. El plan se fijó antes de la primera ejecución, cada diferencia de la tabla tiene p < 0,05 tras la corrección de Holm (el tiempo de `hotspot` se apoya en parte en dos ejecuciones largas) y todas las ejecuciones pasaron una comprobación independiente. `matmul` llegó a 11,0× sin `wz` y 9,0× con él (p = 0,15); en las rondas 9–12, 11× o más apareció en 13 de 47 ejecuciones sin `wz` y en 6 de 66 con él (post hoc, p = 0,012), así que parte del tiempo ahorrado puede ser optimización no hecha. Dos tareas pequeñas, un solo modelo, un solo equipo: [método y límites (en inglés)](BENCHMARKS.md).
 
 - **Preciso:** se comprueba en cada commit con programas de respuesta conocida.
 - **Sobrecarga en Windows:** menos de un 1% en un cálculo que usa poca memoria; en uno limitado por la memoria, el muestreo cambió el tiempo hasta un +15% y un −29% ([detalles](BENCHMARKS.md#overhead)). `--only cpu,memory` no muestrea.

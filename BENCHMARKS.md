@@ -6,6 +6,30 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 **Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
 
+### Round 14: valid, wz is not shown to need less than hyperfine with rules tuned for it
+
+Windows, Haiku, 80 of 80 runs, plan and analysis fixed before the first run, the v0.4.0 candidate of rounds 12 and 13 against hyperfine 2.0.0 with [tuned rules](validation/agent/rules-hyperfine-tuned2.md): 3 runs per measurement, `cmp`, and [`peakmem`](validation/agent/peakmem.cpp) for peak memory, which hyperfine does not give on Windows. The rules and `peakmem` are by wz's side; `peakmem` is not an existing tool, so this control had help. It is the round 13 control with the hanging command replaced; a pilot of 4 runs, discarded as declared, only looked for breakage.
+
+**Valid:** no process was left running, no run in either arm has a tool call of 119 s or more or lacks an end. Passed the judge: 20 of 20 in every cell; right on every hidden input: all 80.
+
+| Mean of 20 | hyperfine, tuned rules | wz | wz vs hyperfine | 95% bootstrap interval | p | Holm |
+|---|---|---|---|---|---|---|
+| `matmul` context tokens | 90,110 | 77,597 | −14% | −23% to −4% | 0.012 | 0.073 |
+| `matmul` API requests | 5.0 | 4.3 | −12% | −21% to −3% | 0.035 | 0.17 |
+| `matmul` wall time | 47.8 s | 48.5 s | +1% | −8% to +13% | 0.84 | 1 |
+| `hotspot` context tokens | 101,151 | 89,031 | −12% | −22% to −1% | 0.044 | 0.18 |
+| `hotspot` API requests | 5.5 | 4.8 | −12% | −21% to −2% | 0.045 | 0.18 |
+| `hotspot` wall time | 35 s | 34 s | −3% | −29% to +31% | 0.85 | 1 |
+
+**No test holds after Holm, so no claim is made.** Context and requests lean to wz in all four rows and wall time does not; a real difference of about 10% is neither shown nor excluded.
+
+- **Secondary, uncorrected (round 14 only):** tool calls `matmul` 5.2 to 4.35, `hotspot` 5.8 to 5.15 (p < 0.03); output tokens −18% and −18%; cost −12% and −10%. None of these was corrected.
+- **The result does not differ.** `matmul` speedups 9.0 and 8.6 (p = 0.5), `hotspot` 50 and 51; speedups of 11× or more on `matmul`: 1 and 2 of 20. Stated speedups within 30% of the judge: `matmul` 19 and 19 of 20, `hotspot` 20 and 20.
+- **What it says about round 12 (a comparison across rounds, so an indication):** the mean context of the tuned hyperfine agents, 90,110 (`matmul`) and 101,151 (`hotspot`), is close to the 78,000 and 89,000 of wz here, and far below the 171,842 and 135,443 of agents without rules in round 12. So Round 12's gap to its own hyperfine arm (50% and 32%) probably owes much to rules that did not fit the tool (10 default runs, no memory metric, no `cmp`).
+- **Agents with hyperfine check more:** other inputs in 11 of 20 `hotspot` runs against 5 with wz (3 and 0 of 20 on `matmul`). They compare outputs themselves in all 40 runs; wz prints whether output is identical, so its agents rarely do.
+- **12 of 40 wz runs read `wz --help`**, mostly in a call that also reads the source. Every hyperfine run used `peakmem`.
+- **Limits:** two small tasks, one model (Haiku), one host, Windows only; the tasks ask for what wz prints; the control is by wz's side; n = 20 was not chosen for differences this small.
+
 ### Round 13: invalid, the control was broken by its own rules
 
 Windows, Haiku, 80 of 80 runs, the v0.4.0 candidate against hyperfine with rules [tuned for it](validation/agent/rules-hyperfine-tuned.md) (3 runs, a command for peak memory, `cmp`), plan fixed before the first run. **It shows nothing about wz or hyperfine, and no claim is made from it.**
@@ -32,13 +56,13 @@ Windows, Haiku, 120 of 120 runs, no interruption, every run passed the judge and
 All twelve hold after Holm (wz vs nothing: p ≤ 0.00003, `hotspot` wall time p = 0.028; wz vs hyperfine: all p ≤ 0.0005). `hotspot` wall time is skewed: medians 31, 45 and 24 s.
 
 - **hyperfine with rules against nothing:** no difference in context or requests; `matmul` wall time +68% (Holm 0.024); the other wall time not significant. It did make the stated speedups on `hotspot` right (20 of 20 against 1).
-- **Do not read the wall-time gap to hyperfine as a tool comparison.** hyperfine's default runs a program at least 10 times (10 in 54 of the 57 `matmul` benchmarks whose count was printed; up to 163 on the fast `hotspot`), wz `--repeat auto` ran the slow `matmul` 4 times, plus one sampled run, and the fast one 10 times. Tool calls with hyperfine in them, builds included, took 102 of the 179 s of a `matmul` run; calls with `wz run` took 30 of 49 s (post hoc, `time_split.py`). The rules are by wz's side and `hf`'s could be better. Round 13 tried to repeat the comparison with rules tuned for hyperfine and is invalid. Until a valid one is done, this page makes no claim of being faster than an agent with hyperfine.
+- **Do not read the wall-time gap to hyperfine as a tool comparison.** hyperfine's default runs a program at least 10 times (10 in 54 of the 57 `matmul` benchmarks whose count was printed; up to 163 on the fast `hotspot`), wz `--repeat auto` ran the slow `matmul` 4 times, plus one sampled run, and the fast one 10 times. Tool calls with hyperfine in them, builds included, took 102 of the 179 s of a `matmul` run; calls with `wz run` took 30 of 49 s (post hoc, `time_split.py`). The rules are by wz's side and `hf`'s could be better. Round 14 repeats it with rules tuned for hyperfine: wz is not shown to need less in any of six tests, and no difference in wall time is shown. This page claims no advantage over an agent set up that way.
 - **Long calls (post hoc, `health.py`, `sensitivity12.py`):** tool calls of 60 s or more: 8 in `matmul` with hyperfine (1,099 s; some are PowerShell memory scripts the agents wrote, which hung until a timeout), 3 in the runs with nothing (303 s; two are the slow program on inputs up to 2,000,000, one a measuring script that hit the limit), 0 with wz. Without them, against nothing: `matmul` 101 s to 49 s (−51%, p < 0.0001), **`hotspot` 36 s to 28 s (−23%, p = 0.062)**. On ranks instead of means, `hotspot` p = 0.002. So the planned `hotspot` wall-time result rests partly on two long runs; the other five tests against nothing do not involve time or are not sensitive to it.
 - **Both tasks ask for what wz prints** (memory in `matmul`, identical output in `hotspot`), which favours it; hyperfine has no memory metric on Windows, so agents wrote PowerShell.
 - **Stated speedups:** within 30% of the judge on `matmul` in 17 of 20 runs with wz, 16 of 20 with nothing, 14 of 20 with hyperfine; on `hotspot` in 19, 1 and 20 of 20.
 - **wz does not make the result better.** `matmul` speedups: 11.0, 11.2 and 9.0 (p = 0.15); medians 8.9, 9.0 and 8.7. The mean differs because a few agents without wz go much further: in rounds 9–12 together, `matmul` runs reached 11× or more in 13 of 47 without wz and 6 of 66 with it (Fisher p = 0.012), 13× or more in 10 and 4 (p = 0.021), 15× or more in 9 and 3 (p = 0.026). Post hoc, pooled over rounds and wz versions, three limits tried, all shown (`speedup_tails.py`). Every run met the task's target.
 - **It checks less:** agents ran the program on other inputs in 17 of 20 `hotspot` runs with nothing, 13 with hyperfine, 5 with wz; compared outputs in 18, 17 and 8.
-- **The rules text alone does not explain it:** hyperfine with rules of the same kind is no cheaper than nothing in context or requests. The two texts are not identical, so this is an indication, not a proof.
+- **Corrected by round 14:** this page said that the rules text alone does not explain the saving, because hyperfine with rules of the same kind was no cheaper than nothing. Rules better fitted to hyperfine come close to wz, so much of the saving probably comes from telling an agent how to measure, not from wz.
 
 ### Round 11: plan fixed before the first run, release rule not met
 

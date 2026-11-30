@@ -41,16 +41,18 @@ The same agent (Claude Code, Haiku) on the same optimization tasks:
 
 | | without | with `wz` | |
 |---|---|---|---|
-| Context tokens, `matmul` | 143,327 | 74,001 | **−48%** |
-| Context tokens, `hotspot` | 146,609 | 71,951 | **−51%** |
-| API requests, `matmul` | 7.1 | 4.2 | **−42%** |
-| API requests, `hotspot` | 8.0 | 4.0 | **−50%** |
-| Wall time, `matmul` | 123 s | 37 s | **−70%** |
-| Wall time, `hotspot` | 46 s | 19 s | **−60%** |
+| Context tokens, `matmul` | 171,842 | 83,135 | **−52%** |
+| Context tokens, `hotspot` | 135,443 | 85,121 | **−37%** |
+| API requests, `matmul` | 8.2 | 4.6 | **−44%** |
+| API requests, `hotspot` | 7.5 | 4.7 | **−38%** |
+| Wall time, `matmul` | 107 s | 49 s | **−54%** |
+| Wall time, `hotspot` | 45 s | 28 s | **−39%** |
 
-Part of that time is **checking less**: without `wz`, agents ran the program on other inputs in 6 of 6 `hotspot` runs; with it, in 0 of 6. Every finished program was right on inputs nobody asked for. An agent with other tools and the same rules [has not been compared yet](BENCHMARKS.md).
+**Much of this is probably not special to `wz`.** An agent with hyperfine, a small memory helper and rules fitted to them needed about the same ([round 14](BENCHMARKS.md), 20 runs each): context and requests were 12–14% lower with `wz`, no difference in time is shown, and none of the six differences holds after correction. Much of the saving seems to come from telling an agent how to measure; `wz` brings that in one install, with memory, hot functions and output comparison built in.
 
-Means of 6 runs (7 for `matmul` without `wz`), v0.3.0. The plan was fixed before the first run; every difference has p < 0.05 after Holm correction. A usage limit stopped it at 25 of 80 runs, and every run that finished passed an independent check. The speedups reached do not differ significantly, but `matmul` got 11.0× with `wz` and 15.7× without (p = 0.35), so part of the time saved may be optimization not done. An earlier round agreed on tokens and requests. Two small tasks, one model, one machine: [method and limits](BENCHMARKS.md).
+Part of the time is **checking less**: agents ran the program on other inputs in 17 of 20 `hotspot` runs without `wz`, in 5 of 20 with it. Every finished program was right on inputs nobody asked for.
+
+Means of 20 runs, v0.4.0, Windows. Without `wz` means no rules, with hyperfine installed. The plan was fixed before the first run, every difference in the table has p < 0.05 after Holm correction (`hotspot` wall time rests partly on two long runs), and every run passed an independent check. `matmul` got 11.0× without `wz` and 9.0× with it (p = 0.15); over rounds 9–12, 11× or more came in 13 of 47 runs without `wz` and 6 of 66 with it (post hoc, p = 0.012), so part of the time saved may be optimization not done. Two small tasks, one model, one machine: [method and limits](BENCHMARKS.md).
 
 - **Accurate:** checked against programs with known answers on every commit.
 - **Overhead on Windows:** under 1% on a computation that uses little memory; on a memory-bound one, sampling changed the time by up to +15% and −29% ([details](BENCHMARKS.md#overhead)). `--only cpu,memory` does not sample.
