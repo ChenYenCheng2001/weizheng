@@ -144,7 +144,7 @@ Where wz is worse:
 
 Not settled: the reported wall time of A, against a separate launcher, is 0.82–0.96 of it in wz, 0.87–0.98 in hyperfine, 0.97–1.12 in pyperf and 0.89–0.99 in asv. The clocks include different parts of process start, so this does not say which is right.
 
-Limits: plan, harness and programs are by wz's side; wz dev is a MinGW build, the released one MSVC; one machine, three programs, Windows only; pyperf's default only 69 pairs, because it takes a minute; hyperfine prints no verdict, so its script decides; pyperf's "hidden because not significant" counts as no change. Not run: perf, samply, benchstat, Google Benchmark (Linux only, administrator rights, Go only, or a C++ library). The plan, harness and raw data are not in the repository yet.
+Limits: plan, harness and programs are by wz's side; wz dev is a MinGW build, the released one MSVC; one machine, three programs, Windows only; pyperf's default only 69 pairs, because it takes a minute; hyperfine prints no verdict, so its script decides; pyperf's "hidden because not significant" counts as no change. Not run: perf, samply, benchstat, Google Benchmark (Linux only, administrator rights, Go only, or a C++ library). Plan, harness and raw data: [validation/market](validation/market/README.md).
 
 ## Overhead
 
