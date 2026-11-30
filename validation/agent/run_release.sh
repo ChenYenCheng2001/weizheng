@@ -38,7 +38,7 @@ one() {  # task arm trial
   [[ $2 != *=* ]] || own=$(cd "${2#*=}" && pwd)
   ! grep -q "^$task,$arm,$trial," "$csv" || return 0
   ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
-  cp "$here/tasks/$task/"*.cpp "$ws/"
+  cp "$here/tasks/$task/"*.[ch]pp "$ws/"
   git -C "$ws" init -q  # a project of its own, so that nothing is shared between runs
   local tools=(Bash Read Edit Write Glob Grep)
   path=$PATH
@@ -73,7 +73,7 @@ one() {  # task arm trial
 }
 
 for trial in $(seq "$trials"); do
-  for task in matmul hotspot; do
+  for task in ${TASKS:-matmul hotspot}; do
     for i in "${!arms[@]}"; do
       one "$task" "${arms[(i + trial - 1) % ${#arms[@]}]}" "$trial"
       spent=$(awk -F, 'NR > 1 { s += $14 } END { printf "%.4f", s }' "$csv")

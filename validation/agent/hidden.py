@@ -14,7 +14,8 @@ import subprocess
 import sys
 import tempfile
 
-TASKS = {"hotspot": ("scan.cpp", (0, 1, 2, 7, 996, 997, 1000, 5000, 20000), 0.0),
+TASKS = {"pipeline": ("*.cpp", (0, 1, 2, 7, 8, 9, 100, 1000, 5000, 20000), 0.0),
+         "hotspot": ("scan.cpp", (0, 1, 2, 7, 996, 997, 1000, 5000, 20000), 0.0),
          "matmul": ("mm.cpp", (1, 2, 3, 5, 17, 64, 100, 255, 257, 512), 1e-3)}
 here = os.path.dirname(os.path.abspath(__file__))
 
@@ -31,7 +32,8 @@ def same(a, b, tolerance):
 
 def build(source, name, tmp):
     exe = os.path.join(tmp, name + ".exe")
-    return exe if subprocess.run(["g++", "-O2", "-o", exe, source], capture_output=True).returncode == 0 else None
+    files = sorted(glob.glob(source)) if "*" in source else [source]
+    return exe if subprocess.run(["g++", "-O2", "-o", exe, *files], capture_output=True).returncode == 0 else None
 
 
 def run(exe, n):
@@ -55,7 +57,7 @@ def main():
     out.writerow(["task", "arm", "trial", "right", "inputs", "wrong"])
     groups = {}
     for f in sorted(glob.glob(re.sub(r"\.csv$", "", results) + ".transcripts/*.jsonl")):
-        task, arm, suffix = re.match(r"(matmul|hotspot)-(.+)-(\w+)\.jsonl$", os.path.basename(f)).groups()
+        task, arm, suffix = re.match(r"(matmul|hotspot|pipeline)-(.+)-(\w+)\.jsonl$", os.path.basename(f)).groups()
         usage = None
         for line in open(f, encoding="utf-8", errors="replace"):
             try:
