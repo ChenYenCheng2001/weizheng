@@ -47,7 +47,7 @@ The same agent (Claude Code, Haiku) on the same optimization tasks:
 Means of 6 runs (7 for `matmul` without `wz`), v0.3.0. The plan was fixed before the first run; every difference has p < 0.05 after Holm correction. A usage limit stopped it at 25 of 80 runs, and every run that finished passed an independent check. The speedups reached do not differ significantly, but `matmul` got 11.0× with `wz` and 15.7× without (p = 0.35), so part of the time saved may be optimization not done. An earlier round agreed on tokens and requests. Two small tasks, one model, one machine: [method and limits](BENCHMARKS.md).
 
 - **Accurate:** checked against programs with known answers on every commit.
-- **Light:** under 1% slower on a computation, measured on Windows.
+- **Overhead on Windows:** under 1% on a computation that uses little memory; on a memory-bound one, sampling changed the time by up to +15% and −29% ([details](BENCHMARKS.md#overhead)). `--only cpu,memory` does not sample.
 - **Honest:** what it could not measure is marked `?` with the reason, never zero.
 
 Windows and Linux, with NVIDIA GPU support: [what it records](GUIDE.md#what-it-records). [Apache 2.0](LICENSE) · [Guide](GUIDE.md) · [Benchmarks](BENCHMARKS.md)
