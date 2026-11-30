@@ -21,7 +21,7 @@ def main():
     path, limit = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 60
     runs, calls, long_calls, long_runs, spent, unended, shown = (Counter() for _ in range(7))
     for f in sorted(glob.glob(re.sub(r"\.csv$", "", path) + ".transcripts/*.jsonl")):
-        key = re.match(r"(matmul|hotspot)-(.+)-\w+\.jsonl$", os.path.basename(f)).groups()
+        key = re.match(r"(matmul|hotspot|pipeline)-(.+)-\w+\.jsonl$", os.path.basename(f)).groups()
         started, ended, seconds = {}, False, []
         for line in open(f, encoding="utf-8", errors="replace"):
             try:
