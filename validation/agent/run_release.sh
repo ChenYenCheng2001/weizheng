@@ -4,11 +4,13 @@
 #   baseline  no wz on PATH
 #   wzrun     wz on PATH; the project's CLAUDE.md holds agent/wz.md, the text the installer gives the agent
 #   wz        wz on PATH; the project's .mcp.json launches `wz mcp`, as GUIDE.md says
+#   NAME=DIR  like wzrun, with the unpacked release archive DIR and the agent/wz.md in it (to compare versions)
 # The prompt is the task alone, the same for every arm. Nothing personal reaches the agent: no user settings or
 # plugins, no ~/.claude/CLAUDE.md or rules (an installed wz.md would reach the baseline), no auto memory, no CLAUDE_* variables of a parent session. Workspaces go in
 # WORK_DIR, which Claude Code must already trust, or it will not read the project's CLAUDE.md.
 # Arms are interleaved and their order rotates per trial. Costs real API usage; run deliberately.
-# Stops at MAX_COST dollars (default 0.60) or when a run gets no reply.
+# Stops at MAX_COST dollars (default 0.60) or when a run gets no reply. Runs already in the CSV are skipped, so the
+# same command continues a round. The judge measures every arm with <install-prefix>.
 #   WORK_DIR=DIR validation/agent/run_release.sh <install-prefix> <results.csv> <trials> [model] [arm...]
 set -euo pipefail
 prefix=$(cd "$1" && pwd) csv=$2 trials=$3 model=${4:-haiku}
@@ -32,14 +34,17 @@ header=task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write
 archive=${csv%.csv}.transcripts && mkdir -p "$archive"  # raw evidence behind every row
 
 one() {  # task arm trial
-  local task=$1 arm=$2 trial=$3 ws path start dur verdict pass speedup rss usage requests
+  local task=$1 arm=${2%%=*} own=$prefix trial=$3 ws path start dur verdict pass speedup rss usage requests
+  [[ $2 != *=* ]] || own=$(cd "${2#*=}" && pwd)
+  ! grep -q "^$task,$arm,$trial," "$csv" || return 0
   ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
   cp "$here/tasks/$task/"*.cpp "$ws/"
   git -C "$ws" init -q  # a project of its own, so that nothing is shared between runs
   local tools=(Bash Read Edit Write Glob Grep)
   path=$PATH
   echo '{"mcpServers":{}}' >"$ws/.mcp.json"
-  if [[ $arm != baseline ]]; then path=$prefix/bin:$PATH; fi
+  if [[ $arm != baseline ]]; then path=$own/bin:$PATH; fi
+  if [[ $2 == *=* ]]; then cp "$own/agent/wz.md" "$ws/CLAUDE.md"; fi
   if [[ $arm == wzrun ]]; then cp "$here/../../agent/wz.md" "$ws/CLAUDE.md"; fi
   if [[ $arm == wz ]]; then
     echo '{"mcpServers":{"wz":{"command":"wz","args":["mcp"]}}}' >"$ws/.mcp.json"
