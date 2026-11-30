@@ -6,6 +6,26 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 **Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
 
+### Round 11: plan fixed before the first run, release rule not met
+
+Windows, Haiku, 60 of 60 runs, no interruption, every run passed the judge. As round 10, with a changed candidate (hot functions measured in a separate run, `--repeat auto` stops earlier). The release rule was loosened before this round, because round 10 had failed it: the candidate no longer had to be as fast as v0.3.0, but the speedups an agent states had to agree with the judge.
+
+**Not met:** five of the six tests against no wz hold, `hotspot` wall time does not (p = 0.07). The candidate is not released.
+
+| Mean of 10 | without wz | candidate | | Holm | v0.3.0 |
+|---|---|---|---|---|---|
+| `matmul` context tokens | 149,985 | 76,943 | −49% | 0.0003 | 78,947 |
+| `matmul` API requests | 7.5 | 4.3 | −43% | 0.0007 | 4.4 |
+| `matmul` wall time | 81 s | 46 s | −43% | 0.0007 | 35 s |
+| `hotspot` context tokens | 139,392 | 82,253 | −41% | 0.0007 | 66,069 |
+| `hotspot` API requests | 7.6 | 4.5 | −41% | 0.0007 | 3.7 |
+| `hotspot` wall time | 41 s | 28 s | −34% | 0.070 | 18 s |
+
+- **Stated speedups:** `matmul` 9 of 10 agree with the judge within 30% (v0.3.0: 2 of 10, without wz: 9 of 10); `hotspot` 10 of 10 (v0.3.0: 10, without wz: 0). Measuring hot functions in a separate run fixed what round 10 found.
+- **Part of the time is checking less.** In `hotspot`, agents without wz ran the original program on other, larger inputs in 9 of 10 runs (14.5 s per run); with v0.3.0 in 0 of 10, with the candidate in 3 of 10 (4.1 s). Without that time, 26.9 s without wz and 23.4 s with the candidate. It decides much of the noise: one such check took up to 48 s. The same in rounds 9 and 10 (6 of 6 and 9 of 10 runs without wz, 0 of 6 and 0–1 of 10 with it). Resampling this round, 10 runs per cell find the difference in 49% of draws.
+- **What it did not cost:** all 60 finished programs of this round, the 60 of round 10 and the 25 of round 9 are right on inputs nobody asked for (9 sizes for `hotspot`, 10 for `matmul`; `validation/agent/hidden.py`). The tasks are easy.
+- **Not settled:** agents with rules and an existing tool (hyperfine) have not been compared with wz. Round 12 does that.
+
 ### Round 10: plan fixed before the first run, release rule not met
 
 Windows, Haiku, 60 of 60 runs, no interruption, every run passed the judge. Three arms, n = 10 per cell: no wz, v0.3.0 as released, and a candidate for v0.4.0 (not released) whose verdicts follow asv's rule and which repeats a command up to 10 times instead of 3. The plan, the analysis script and the rule for releasing it were fixed before.

@@ -48,6 +48,8 @@ El mismo agente (Claude Code, Haiku) en las mismas tareas de optimización:
 | Tiempo total, `matmul` | 123 s | 37 s | **−70%** |
 | Tiempo total, `hotspot` | 46 s | 19 s | **−60%** |
 
+Parte de ese tiempo es **comprobar menos**: sin `wz`, los agentes probaron otras entradas en 6 de 6 ejecuciones de `hotspot`; con él, en 0 de 6. Todos los programas terminados fueron correctos con entradas que nadie pidió. Todavía [no se ha comparado](BENCHMARKS.md) con un agente con otras herramientas y las mismas reglas.
+
 Media de 6 ejecuciones (7 en `matmul` sin `wz`), v0.3.0. El plan se fijó antes de la primera ejecución y cada diferencia tiene p < 0,05 tras la corrección de Holm. Un límite de uso la detuvo en 25 de 80 ejecuciones; todas las que terminaron pasaron una comprobación independiente. Las aceleraciones logradas no difieren significativamente, pero `matmul` alcanzó 11,0× con `wz` y 15,7× sin él (p = 0,35), así que parte del tiempo ahorrado puede ser optimización no hecha. Una ronda anterior coincidió en tokens y peticiones. Dos tareas pequeñas, un solo modelo, un solo equipo: [método y límites (en inglés)](BENCHMARKS.md).
 
 - **Preciso:** se comprueba en cada commit con programas de respuesta conocida.

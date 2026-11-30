@@ -48,6 +48,8 @@ The same agent (Claude Code, Haiku) on the same optimization tasks:
 | Wall time, `matmul` | 123 s | 37 s | **−70%** |
 | Wall time, `hotspot` | 46 s | 19 s | **−60%** |
 
+Part of that time is **checking less**: without `wz`, agents ran the program on other inputs in 6 of 6 `hotspot` runs; with it, in 0 of 6. Every finished program was right on inputs nobody asked for. An agent with other tools and the same rules [has not been compared yet](BENCHMARKS.md).
+
 Means of 6 runs (7 for `matmul` without `wz`), v0.3.0. The plan was fixed before the first run; every difference has p < 0.05 after Holm correction. A usage limit stopped it at 25 of 80 runs, and every run that finished passed an independent check. The speedups reached do not differ significantly, but `matmul` got 11.0× with `wz` and 15.7× without (p = 0.35), so part of the time saved may be optimization not done. An earlier round agreed on tokens and requests. Two small tasks, one model, one machine: [method and limits](BENCHMARKS.md).
 
 - **Accurate:** checked against programs with known answers on every commit.
