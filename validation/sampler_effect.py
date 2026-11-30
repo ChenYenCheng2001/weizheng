@@ -3,7 +3,8 @@
 
   sampler_effect.py WZ [N]     WZ is a wz program, N runs per program and way (default 12). Needs g++.
 The same programs run under a plain timer (process creation to exit, output discarded) and under wz with different
-collectors, one run at a time, in random order. Prints the median, the lowest and the highest wall time."""
+collectors, in random order: one run at a time, and --repeat 3, whose mean is one value. Prints the median, the lowest and
+the highest wall time."""
 import os
 import random
 import re
@@ -54,7 +55,8 @@ def under_wz(*options):
 
 ways = {"plain timer": plain, "time and memory only": under_wz("--only", "cpu,memory"),
         "all but hot functions": under_wz("--only", "cpu,memory,os,io,network,gpu,energy"),
-        "time, memory, hot functions": under_wz("--only", "cpu,memory,profile"), "default": under_wz()}
+        "time, memory, hot functions": under_wz("--only", "cpu,memory,profile"), "default": under_wz(),
+        "default, --repeat 3": under_wz("--repeat", "3")}
 random.seed(10)
 got = {}
 for _ in range(n):

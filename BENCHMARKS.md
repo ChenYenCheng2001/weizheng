@@ -174,7 +174,7 @@ Wall time of the program under wz, median, against the same program without.
 |---|---|
 | Windows, one thread of computation that uses little memory | +0.8% (against wz with time and memory only) |
 | Windows, `matmul`, 4 s, memory-bound | **+15%** |
-| Windows, `matmul` with its loops swapped, 0.5 s | **−29%** |
+| Windows, `matmul` with its loops swapped, 0.3–0.6 s | **−29%**, not stable (see below) |
 | Windows, `hotspot`, 1 s | −1% |
 | Linux, 4 threads of computation | +1.4% |
 | Linux, 512 MiB of memory | +3.2% |
@@ -192,6 +192,6 @@ An earlier version of this table had only the first Windows row and said nothing
 | wz, time, memory and hot functions | 4.78 s (4.67–4.87) | 0.36 s (0.32–0.45) | 0.94 s (0.91–1.06) |
 | wz, default | 4.68 s (4.52–4.88) | 0.37 s (0.33–0.40) | 0.96 s (0.93–1.02) |
 
-Hot-function sampling (100 Hz, on by default) is what changes the time: it slows the slow program and speeds up the fast one, so a speedup from one to the other is overstated. Why the fast program gets faster is not known; its time without sampling varies by almost a factor of two between runs. One machine (Ryzen 7 5800X); Linux, where the kernel samples, has not been checked this way. Until it is fixed, `wz run --only cpu,memory` does not sample. Reproduce: `python validation/sampler_effect.py WZ`.
+Hot-function sampling (100 Hz, on by default) is what changes the time: it slows the slow program and speeds up the fast one, so a speedup from one to the other is overstated. Why the fast program gets faster is not known. Without sampling its time falls in two groups, about 0.3 s and about 0.5 s and more, and it differs which of them is the median: in a second set of 8 runs (a development build) the plain timer gave 0.33 s, and wz 0.37 s by default. Sampled, the time is 0.3 to 0.45 s in every set. The slow program was 6–15% slower in every set. One machine (Ryzen 7 5800X); Linux, where the kernel samples, has not been checked this way. Until it is fixed, `wz run --only cpu,memory` does not sample. Reproduce: `python validation/sampler_effect.py WZ`.
 
 Optional Linux probes cost more: the heap probe +59% on a loop that only calls malloc and free, CUDA tracing +14% on a launch-heavy loop.
