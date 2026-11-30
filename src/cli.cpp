@@ -26,12 +26,13 @@ const char* const kUsage =
     "      --setup 'CMD ARGS'            run once before measuring, unobserved (e.g. a build)\n"
     "      --tee                         show CMD's own output as well; the report goes to stderr\n"
     "      --ignore-output REGEX         matching text does not count when outputs are compared, e.g. '[0-9.]+ ms'\n"
+    "      --result FILE [--rtol R --atol A]   a file CMD writes, compared with the last run; JSON by value\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
     "      --only cpu,memory,profile,... restrict shallow collectors (profile = hot functions)\n"
     "  wz query [RUN]                     summary: shallow everywhere, most used resource expanded\n"
     "      --metric PREFIX  --node KIND [--sort METRIC --top N]  --trace METRIC\n"
     "      --events NAME  --output  --sql 'SELECT ...'  --defs [PREFIX]  --limit N\n"
-    "  wz diff A B [--threshold 0.05] [--node KIND] [--all]\n"
+    "  wz diff A B [--threshold 0.05] [--node KIND] [--all] [--rtol R --atol A]\n"
     "  wz mcp                             MCP server (JSON-RPC over stdio)\n"
     "  wz --rules                         how to use wz: text for an agent to keep in its instructions\n"
     "\n"
@@ -126,7 +127,10 @@ int collect_cmd(Args& a, bool brief = false) {
     if (a.opt("--db", db) || a.opt("--label", c.label) || a.opt("--cwd", c.cwd) || a.opt("--compare", c.compare) ||
         a.opt("--ignore-output", c.ignore_output))
       continue;
-    if (a.opt("--repeat", v)) c.repeat = v == "auto" ? 0 : std::max(1, number<int>(v, "--repeat"));
+    if (a.opt("--result", v)) c.results.push_back(v);
+    else if (a.opt("--rtol", v)) c.rtol = number<double>(v, "--rtol");
+    else if (a.opt("--atol", v)) c.atol = number<double>(v, "--atol");
+    else if (a.opt("--repeat", v)) c.repeat = v == "auto" ? 0 : std::max(1, number<int>(v, "--repeat"));
     else if (a.opt("--timeout", v)) c.timeout_s = number<double>(v, "--timeout");
     else if (a.opt("--interval", v)) c.interval_ms = number<int>(v, "--interval");
     else if (a.opt("--only", v)) c.only = split(v);
@@ -187,6 +191,8 @@ int diff_cmd(Args& a) {
   while (!a.done()) {
     if (a.opt("--db", db) || a.opt("--node", dfa.node)) continue;
     if (a.opt("--threshold", v)) dfa.threshold = number<double>(v, "--threshold");
+    else if (a.opt("--rtol", v)) dfa.rtol = number<double>(v, "--rtol");
+    else if (a.opt("--atol", v)) dfa.atol = number<double>(v, "--atol");
     else if (a.opt("--top", v)) dfa.top = number<int>(v, "--top");
     else if (a.flag("--all")) dfa.all = true;
     else if (a.flag("--json")) as_json = true;

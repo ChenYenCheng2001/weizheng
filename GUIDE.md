@@ -19,10 +19,12 @@
 - **Any command works:** programs, `npm test`, `python job.py`, scripts. `wz` starts what your shell would. For pipes and `&&`, use `wz run -- sh -c '...'`.
 - **The exit code is the program's**, so `wz run` can replace `time` in a script. The program gets an empty input, and writes to files instead of your terminal; `--tee` copies them to you, for the first repetition.
 - **`--ignore-output`** drops the matching text, not the line around it, and searches the first 1,000 characters of each line. Both runs need the same expression. What is stored and shown is the whole output.
+- **`--result out.json`** compares a file the program writes with the last run: `identical`, `equal` or `differs`. JSON is compared by value, with `--rtol` and `--atol` as tolerances (as Python's `math.isclose`; both 0 by default), other files by their bytes. A file the run did not write is `unknown`, not `identical`.
 - **Verdicts** are about wall time, CPU time and peak memory of the program, and nothing else. Other changes are listed with a `*`. `trade-off` means one of them got better and another worse.
 - **A change counts** as asv decides it: the medians differ by a factor of 1.1 (about 10%) and the Mann-Whitney U test gives p < 0.002. Each line shows `p` and the repetitions of both runs; `~` means no difference beyond noise, `few` that there were too few repetitions to tell.
 - **`--repeat auto`** takes 10 repetitions, or 4 and more once they exceed 3 s and a comparison can be decided, 30 s at most. A slow command can end with too few to tell, and the verdict says so.
 - **Hot functions** come from one more run of the command that is not timed, because sampling changes the time. A single run (no `--repeat`) is timed while sampling, and wz says so.
+- **`stdout: identical`** is about this command and its input. It is not a test of the program: run other inputs where the result must stay correct.
 - **Lines starting with `?` are unknown**, with the reason and, after `->`, where the observation could come from. They are never zero.
 - **Where runs are kept:** `.wz/wz.db` in an existing `.wz` folder above you, else in the repository root. Git ignores it.
 

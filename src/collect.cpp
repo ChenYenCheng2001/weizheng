@@ -5,10 +5,15 @@
 #include <unistd.h>
 #endif
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #else
 #include <signal.h>
+#include <sys/stat.h>
 #include <time.h>
 #endif
 
@@ -32,6 +37,7 @@
 #include <thread>
 
 #include "clock.hpp"
+#include "json_compare.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
 #include "stats.hpp"
@@ -433,6 +439,72 @@ constexpr bool kCanSample = false;
 constexpr bool kCanSample = true;
 #endif
 
+// --result: files the program writes. Digest of the whole file; JSON up to 256 KiB also by value.
+constexpr std::size_t kMaxJsonResult = 256 * 1024;
+struct ResultFile {
+  std::string path;
+  bool written = false;  // by this repetition, not left over
+  Digest digest;
+  json value;
+  std::string why_not_json;
+};
+using Stamp = std::pair<int64_t, uint64_t>;  // last write in the file system's own resolution, size
+
+std::optional<Stamp> stamp_of(const fs::path& p) {
+#ifdef _WIN32  // libstdc++'s last_write_time is in seconds there
+  WIN32_FILE_ATTRIBUTE_DATA d;
+  if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return std::nullopt;
+  const auto join = [](DWORD high, DWORD low) { return static_cast<uint64_t>(high) << 32 | low; };
+  return Stamp{static_cast<int64_t>(join(d.ftLastWriteTime.dwHighDateTime, d.ftLastWriteTime.dwLowDateTime)),
+               join(d.nFileSizeHigh, d.nFileSizeLow)};
+#else
+  struct stat st;
+  if (stat(p.c_str(), &st) != 0) return std::nullopt;
+#ifdef __APPLE__
+  const auto& t = st.st_mtimespec;
+#else
+  const auto& t = st.st_mtim;
+#endif
+  return Stamp{static_cast<int64_t>(t.tv_sec) * 1'000'000'000 + t.tv_nsec, static_cast<uint64_t>(st.st_size)};
+#endif
+}
+
+fs::path result_path(const CollectArgs& a, const std::string& name) {
+  return fs::path(std::u8string(a.cwd.begin(), a.cwd.end())) / fs::path(std::u8string(name.begin(), name.end()));
+}
+
+ResultFile read_result(const CollectArgs& a, const std::string& name, const std::optional<Stamp>& before) {
+  ResultFile r;
+  r.path = name;
+  const fs::path p = result_path(a, name);
+  const auto after = stamp_of(p);
+  if (!after) return r;
+  r.written = !before || *before != *after;
+  r.digest = digest_of(p);
+  if (!r.written || !r.digest.bytes) return r;
+  if (static_cast<uint64_t>(*r.digest.bytes) > kMaxJsonResult) {
+    r.why_not_json = "larger than 256 KiB, compared by its bytes";
+    return r;
+  }
+  std::ifstream in(p, std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (json_depth(text) > kMaxJsonDepth) {
+    r.why_not_json = "nested too deeply, compared by its bytes";
+    return r;
+  }
+  r.value = json::parse(text, nullptr, false);
+  if (r.value.is_discarded()) {
+    r.value = json();
+    r.why_not_json = "not JSON, compared by its bytes";
+  }
+  return r;
+}
+
+json to_json(const ResultFile& r) {
+  return {{"path", r.path}, {"written", r.written}, {"bytes", opt_json(r.digest.bytes)},
+          {"sha256", r.digest.sha256.empty() ? json() : json(r.digest.sha256)}, {"json", r.value}, {"why_not_json", r.why_not_json}};
+}
+
 bool is_on(std::string_view name, bool deep, const CollectArgs& a) {
   auto has = [](const std::vector<std::string>& v, std::string_view n) {
     return std::find(v.begin(), v.end(), n) != v.end();
@@ -831,6 +903,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
       for (const auto& n : *list)
         if (n != "all" && !collectors.contains(n)) throw std::runtime_error("unknown collector '" + n + "'");
   }
+  if (!(a.rtol >= 0) || !(a.atol >= 0)) throw std::invalid_argument("collect: rtol and atol must not be negative");
   const double timeout = a.timeout_s > 0 ? clamp_noted(a.timeout_s, 0.001, b.max_seconds, "timeout_s", notes)
                                          : b.max_seconds;
   const bool automatic = a.repeat == 0;
@@ -873,12 +946,22 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   if (compare_id)
     if (const Samples s = load_samples(db, *compare_id); s.count("time.wall")) other = s.at("time.wall").size();
 
+  std::vector<std::vector<ResultFile>> results;  // per repetition
+  auto before_run = [&] {
+    std::vector<std::optional<Stamp>> s;
+    for (const auto& name : a.results) s.push_back(stamp_of(result_path(a, name)));
+    return s;
+  };
+
   Samples samples;
   double seconds = 0;
   std::vector<Rep> reps;
   json rep_info = json::array();
   for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
+    const auto before = before_run();
     reps.push_back(run_once(timed, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
+    results.emplace_back();
+    for (std::size_t k = 0; k < a.results.size(); ++k) results.back().push_back(read_result(a, a.results[k], before[k]));
     timed.tee = false;  // the output of one run, as without wz
     const Rep& r = reps.back();
     rep_info.push_back({{"status", r.status}, {"exit_code", opt_json(r.exit_code)},
@@ -936,6 +1019,16 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   cond["no_new_privs"] = false;
 #endif
   cond["samples"] = samples;
+  json result_list = json::array();
+  for (std::size_t k = 0; k < a.results.size(); ++k) {
+    const ResultFile& r = results.back()[k];
+    result_list.push_back(to_json(r));
+    if (!r.written) notes.push_back("result file '" + r.path + "' was not written by this run");
+    else if (std::any_of(results.begin(), results.end(), [&](const auto& x) { return x[k].digest.sha256 != r.digest.sha256; }))
+      notes.push_back("result file '" + r.path + "' differs across repetitions (stored: the last timed one)");
+  }
+  cond["notes"] = notes;
+  if (!a.results.empty()) cond["results"] = result_list;
   cond["sampling"] = separate ? "separate" : sampling ? "timed" : "off";  // was the time taken while sampling?
   if (!a.ignore_output.empty())
     cond["output_compared"] = {{"ignore", a.ignore_output}, {"stdout", last.out_compared.sha256}, {"stderr", last.err_compared.sha256}};
@@ -964,6 +1057,10 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   json j = {{"view", "collect"}, {"run", run}, {"status", status}, {"exit_code", opt_json(exit_code)},
             {"term_signal", opt_json(term_signal)}, {"repeat", reps.size()}, {"notes", notes}};
   if (!error.empty()) j["error"] = error;
+  if (!result_list.empty()) {
+    j["results"] = result_list;
+    for (auto& r : j["results"]) r.erase("json");
+  }
   QueryArgs q;
   q.run = std::to_string(run);
   j["summary"] = query(db, q, b);
@@ -971,6 +1068,8 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
     DiffArgs d;
     d.a = std::to_string(*compare_id);
     d.b = std::to_string(run);
+    d.rtol = a.rtol;
+    d.atol = a.atol;
     j["diff"] = diff(db, d, b);
   }
   return j;
@@ -1012,6 +1111,11 @@ std::string render_collect_brief(const json& j) {
   if (hidden_unknowns)
     s += "? " + std::to_string(hidden_unknowns) + " more unknown line(s): wz query " +
          std::to_string(j["run"].get<int64_t>()) + "\n";
+  if (j.contains("results") && !j.contains("diff"))
+    for (const auto& r : j["results"])
+      if (!r["sha256"].is_null())
+        s += "result " + r["path"].get<std::string>() + ": " + std::to_string(r["bytes"].get<int64_t>()) + " B sha256 " +
+             r["sha256"].get<std::string>().substr(0, 12) + (r["written"].get<bool>() ? "" : " (not written by this run)") + "\n";
   if (!j.contains("diff")) return s;
   // What decides first, changed or not; then what else got worse (up to 3). The rest stays one diff away.
   const json& df = j["diff"];
@@ -1030,7 +1134,8 @@ std::string render_collect_brief(const json& j) {
   std::istringstream d(render_diff(df));
   for (std::string line; std::getline(d, line);) {
     if (line.rfind("diff ", 0) == 0) s += line + "\n" + rows;
-    if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0)
+    if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0 ||
+        line.rfind("result ", 0) == 0)
       s += line + "\n";
   }
   if (hidden)

@@ -93,6 +93,18 @@ def main():
             assert hot or sys.platform != "win32", run["summary"]
             assert ("timed while sampling" in str(run["summary"])) == (repeat == "1" and sys.platform != "darwin"), run["summary"]
 
+        # --result: a file the program writes; JSON by value, and never "identical" for a file that is left over.
+        out = Path(tmp) / "out.json"
+        writer = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", str(out)]
+        for i, (text, extra, state) in enumerate((('{"loss": 0.5, "n": 3}', (), None), ('{"n": 3, "loss": 0.5}', (), "equal"),
+                                                  ('{"n": 3, "loss": 0.50001}', ("--rtol", "1e-3"), "equal"),
+                                                  ('{"n": 3, "loss": 0.9}', ("--rtol", "1e-3"), "differs"))):
+            run = cli("collect", "--label", f"result{i}", "--result", str(out), *extra,
+                      *(() if i == 0 else ("--compare", f"result{i - 1}")), "--", *writer, text)
+            assert (run["diff"]["results"][0]["state"] if i else None) == state, (i, run.get("diff", {}).get("results"))
+        left = cli("collect", "--result", str(out), "--compare", "result3", "--", sys.executable, "-c", "pass")
+        assert left["diff"]["results"][0]["state"] == "unknown", left["diff"]["results"]
+
         # --tee: the program's bytes, once, and the report on stderr. --ignore-output: matching text does not count.
         tee = subprocess.run([wz, "run", "--db", db, "--tee", "--repeat", "2", "--", sys.executable, "-c",
                               "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\n'); sys.stderr.write('oops')"],

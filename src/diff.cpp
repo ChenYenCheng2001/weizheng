@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 
+#include "json_compare.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
 #include "stats.hpp"
@@ -51,8 +52,10 @@ json context_diff(const Db& db, int64_t a, int64_t b) {
   const auto ra = load(a), rb = load(b);
   json out = json::array();
   if (ra[0] != rb[0]) out.push_back("command differs");
-  for (const char* k : {"host", "os", "cpu", "gpus", "nvidia_driver", "wz_version", "virt"})
+  for (const char* k : {"host", "os", "cpu", "gpus", "nvidia_driver", "wz_version", "virt", "cuda_visible_devices", "cuda_device_order"})
     if (ra[1].value(k, json()) != rb[1].value(k, json())) out.push_back(std::string("env.") + k + " differs");
+  if (ra[1].contains("gpu_uuids") && rb[1].contains("gpu_uuids") && ra[1]["gpu_uuids"] != rb[1]["gpu_uuids"])
+    out.push_back("env.gpu_uuids differs: other cards, or another order");
   for (const char* k : {"interval_ms", "collectors"})
     if (ra[2].value(k, json()) != rb[2].value(k, json())) out.push_back(std::string("conditions.") + k + " differs");
   auto sampling = [](const json& c) {  // runs before 0.4.0 were timed while sampling
@@ -88,11 +91,77 @@ json output_diff(const Db& db, int64_t a, int64_t b) {
   return out;
 }
 
+json result_diff(const Db& db, int64_t a, int64_t b, double rtol, double atol) {
+  auto load = [&](int64_t id) {
+    Stmt s = db.prepare("SELECT json_extract(conditions, '$.results') FROM runs WHERE id=?1");
+    s.bind(1, id);
+    std::map<std::string, json> out;
+    if (s.step() && !s.null(0))
+      if (json all = json::parse(s.text(0), nullptr, false); all.is_array())
+        for (const auto& r : all) out[r.value("path", "")] = r;
+    return out;
+  };
+  const auto x = load(a), y = load(b);
+  std::set<std::string> paths;
+  for (const auto& [p, r] : x) paths.insert(p);
+  for (const auto& [p, r] : y) paths.insert(p);
+  json out = json::array();
+  for (const auto& p : paths) {
+    json d = {{"path", p}, {"state", "unknown"}, {"rtol", rtol}, {"atol", atol}};
+    const auto ix = x.find(p), iy = y.find(p);
+    if (ix == x.end() || iy == y.end()) d["why"] = "not captured in one of the runs (--result)";
+    else if (const json &ra = ix->second, &rb = iy->second; !ra["written"].get<bool>() || !rb["written"].get<bool>())
+      d["why"] = "not written by one of the runs";
+    else if (ra["sha256"] == rb["sha256"]) d["state"] = "identical";
+    else if (ra["json"].is_null() || rb["json"].is_null()) {
+      d["state"] = "differs";
+      d["why"] = ra["json"].is_null() ? ra["why_not_json"] : rb["why_not_json"];
+    } else {
+      JsonComparison c;
+      compare_json(ra["json"], rb["json"], rtol, atol, c);
+      d["state"] = c.different ? "differs" : "equal";
+      d["values"] = c.values;
+      d["different"] = c.different;
+      d["largest"] = c.largest;
+      d["largest_at"] = c.largest_at;
+      for (const auto& e : c.examples) d["examples"].push_back({{"path", e.path}, {"a", e.a}, {"b", e.b}, {"only_in", e.only_in}});
+    }
+    if (ix != x.end() && iy != y.end()) {
+      d["a_bytes"] = ix->second["bytes"];
+      d["b_bytes"] = iy->second["bytes"];
+      d["sha256"] = iy->second["sha256"];
+    }
+    out.push_back(std::move(d));
+  }
+  return out;
+}
+
 }  // namespace
+
+// A device is the card, not its position: "gpu:0" of two runs can be different cards. Rows of b get the key their card has in a.
+static std::vector<MetricRow> same_cards(const Db& db, int64_t a, int64_t b, std::vector<MetricRow> rows) {
+  auto uuids = [&](int64_t run) {
+    Stmt s = db.prepare("SELECT key, json_extract(attrs, '$.uuid') FROM nodes WHERE run_id=?1 AND kind='device'");
+    s.bind(1, run);
+    std::map<std::string, std::string> out;
+    while (s.step())
+      if (!s.null(1) && !s.text(1).empty()) out[s.text(0)] = s.text(1);
+    return out;
+  };
+  const auto ua = uuids(a), ub = uuids(b);
+  for (auto& r : rows) {
+    const auto u = ub.find(r.node_key);
+    if (r.node_kind != "device" || u == ub.end() || ua.empty()) continue;
+    const auto here = std::find_if(ua.begin(), ua.end(), [&](const auto& x) { return x.second == u->second; });
+    if (here != ua.end()) r.node_key = here->first;
+    else if (ua.count(r.node_key)) r.node_key += " (another card)";  // never compared
+  }
+  return rows;
+}
 
 json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
   const int64_t ra = resolve_run(db, args.a), rb = resolve_run(db, args.b);
-  const auto rows_a = load_metrics(db, ra), rows_b = load_metrics(db, rb);
+  const auto rows_a = load_metrics(db, ra), rows_b = same_cards(db, ra, rb, load_metrics(db, rb));
   auto wanted = [&](const MetricRow& r) {
     return args.node.empty() ? (r.node_kind == "run" || r.node_kind == "device") : r.node_kind == args.node;
   };
@@ -186,7 +255,8 @@ json diff(const Db& db, const DiffArgs& args, const Budget& budget) {
           {"node_kind", args.node},  {"threshold", args.threshold}, {"changes", changes},
           {"headline", headline},    {"changes_total", total},  {"better", better},        {"worse", worse},
           {"unchanged", unchanged},  {"listed", listed},        {"unknown", unknown},      {"missing", missing},
-          {"verdict", verdict},      {"context", context_diff(db, ra, rb)}, {"output", output_diff(db, ra, rb)}};
+          {"verdict", verdict},      {"context", context_diff(db, ra, rb)}, {"output", output_diff(db, ra, rb)},
+          {"results", result_diff(db, ra, rb, args.rtol, args.atol)}};
 }
 
 std::string render_change(const json& c) {
@@ -275,6 +345,33 @@ std::string render_diff(const json& j) {
       s += "\n";
     }
   }
+  if (j.contains("results"))
+    for (const auto& r : j["results"]) {
+      const std::string st = r["state"];
+      s += "result " + r["path"].get<std::string>() + ": " + st;
+      auto tolerance = [&] {
+        return "within rtol " + fmt_num(r["rtol"].get<double>()) + ", atol " + fmt_num(r["atol"].get<double>());
+      };
+      auto show = [](const json& v) {
+        std::string text = v.dump(-1, ' ', false, json::error_handler_t::replace);
+        return text.size() > 40 ? text.substr(0, 37) + "..." : text;
+      };
+      if (st == "identical") s += " (" + std::to_string(r["a_bytes"].get<int64_t>()) + " B, sha256 " + r["sha256"].get<std::string>().substr(0, 12) + ")";
+      else if (st == "equal") {
+        s += " (" + std::to_string(r["values"].get<std::size_t>()) + " values, " + tolerance();
+        if (r["largest"].get<double>() > 0) s += ", largest difference " + fmt_num(r["largest"].get<double>()) + " at " + r["largest_at"].get<std::string>();
+        s += ")";
+      } else if (st == "differs" && r.contains("different")) {
+        s += " (" + std::to_string(r["different"].get<std::size_t>()) + " of " + std::to_string(r["values"].get<std::size_t>()) + " values, " + tolerance();
+        for (const auto& e : r["examples"])
+          s += "; " + e["path"].get<std::string>() + " " +
+               (e["only_in"] == "b" ? "new " + show(e["b"]) : e["only_in"] == "a" ? "gone " + show(e["a"]) : show(e["a"]) + " -> " + show(e["b"]));
+        s += ")";
+      } else if (st == "differs")
+        s += " (" + std::to_string(r["a_bytes"].get<int64_t>()) + " B -> " + std::to_string(r["b_bytes"].get<int64_t>()) + " B; " + r["why"].get<std::string>() + ")";
+      else s += " (" + r["why"].get<std::string>() + ")";
+      s += "\n";
+    }
   return s;
 }
 

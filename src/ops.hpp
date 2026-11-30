@@ -35,6 +35,8 @@ struct CollectArgs {
   std::vector<std::string> setup;    // argv run once before measuring (e.g. a build); not observed
   bool tee = false;                  // pass the output of the first repetition on to wz's own stdout and stderr
   std::string ignore_output;         // regex: text that does not count when outputs are compared
+  std::vector<std::string> results;  // files the program writes, compared as its output
+  double rtol = 0, atol = 0;         // JSON result files: numbers this close count as equal
   std::vector<std::string> skip;     // set by collect: collectors that a repetition leaves out
 };
 
@@ -58,6 +60,7 @@ struct DiffArgs {
   std::string node;                  // compare nodes of this kind instead of run/device metrics
   int top = 10;
   bool all = false;                  // include unchanged metrics
+  double rtol = 0, atol = 0;         // result files: numbers this close count as equal
 };
 
 json collect(Db& db, const CollectArgs& args, const Budget& budget);
