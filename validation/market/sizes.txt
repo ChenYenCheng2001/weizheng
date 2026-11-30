@@ -1,0 +1,120 @@
+c17  wz-new     commands 2  characters 1648
+c17  wz-030-r5  commands 2  characters 1357
+c17  hf-def     commands 2  characters 1492
+c17  pyperf-10  commands 3  characters 868
+c17  asv-def    commands 3  characters 1554
+c85  wz-new     commands 2  characters 1557
+    | run 1 ok exit=0 92.1 ms x10 `workload_f.exe @<scratch>...`
+    | stdout       16 B sha256 20057caa0dd7: 1470000 92.085
+    | ! wall time varies by 33% between repetitions: small changes cannot be seen
+    | time         wall 92.1 ms ±30.8 ms · cpu 94 ms ±30.5 ms
+    | cpu 6%       cores.mean 1.02 cores ±0.00794 cores (6.39% of 16 cores)
+    | memory 0%    rss.peak 9.49 MiB ±5.27 KiB (0.0581% of 15.9 GiB) · page_faults 2.49e+03 ±2.5
+    | hot          84% main · 20% memcpy · 17% [libstdc++-6.dll] (no symbol) (only 8.2 samples)
+    | ? 8 more unknown line(s): wz query 1
+    | run 2 ok exit=0 101 ms x10 `workload_f.exe @<scratch>...`
+    | stdout       17 B sha256 b4d0da748c8b: 1764000 127.529
+    | ! wall time varies by 28% between repetitions: small changes cannot be seen
+    | time         wall 101 ms ±28 ms · cpu 103 ms ±27.5 ms
+    | cpu 6%       cores.mean 1.02 cores ±0.00735 cores (6.37% of 16 cores)
+    | memory 0%    rss.peak 9.49 MiB ±6.81 KiB (0.0581% of 15.9 GiB) · page_faults 2.49e+03 ±2.82
+    | hot          89% main · 14% [ntdll.dll] (no symbol) · 14% NtFreeVirtualMemory (only 9.8 samples)
+    | ? 8 more unknown line(s): wz query 2
+    | diff 1 -> 2
+    | ~       time.wall 74 ms -> 86.9 ms (+17.4%) p=0.165 n=10+10
+    | ~       time.cpu 75.9 ms -> 88.8 ms (+16.9%) p=0.165 n=10+10
+    | ~       memory.rss.peak 9.49 MiB -> 9.49 MiB (+0%) p=1.000 n=10+10
+    | verdict: no significant change (0 better, 0 worse of 3 that decide, by at least 10%; 0 other changes* listed)
+    | stdout: differs (16 B -> 17 B)
+c85  wz-030-r5  commands 2  characters 1421
+    | run 1 ok exit=0 83.4 ms x5 `workload_f.exe @<scratch>...`
+    | stdout       16 B sha256 20057caa0dd7: 1470000 92.085
+    | time         wall 83.4 ms ±26.9 ms · cpu 85.1 ms ±26.7 ms
+    | cpu 6%       cores.mean 1.02 cores ±0.00662 cores (6.39% of 16 cores)
+    | memory 0%    rss.peak 9.49 MiB ±6.32 KiB (0.0582% of 15.9 GiB) · page_faults 2.49e+03 ±1.82
+    | hot          74% main · 15% _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_... · 15% memcpy (only 7.8 samples)
+    | ? 8 more unknown line(s): wz query 1
+    | run 2 ok exit=0 84.9 ms x5 `workload_f.exe @<scratch>...`
+    | stdout       17 B sha256 b4d0da748c8b: 1764000 127.529
+    | time         wall 84.9 ms ±4.42 ms · cpu 86.5 ms ±4.62 ms
+    | cpu 6%       cores.mean 1.02 cores ±0.00283 cores (6.37% of 16 cores)
+    | memory 0%    rss.peak 9.49 MiB ±3.58 KiB (0.0581% of 15.9 GiB) · page_faults 2485 ±1.41
+    | hot          83% main · 21% memcpy · 14% _ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_... (only 7 samples)
+    | ? 10 more unknown line(s): wz query 2
+    | diff 1 -> 2
+    | same    time.wall 83.4 ms -> 84.9 ms (+1.8%) ±27.2 ms
+    | same    time.cpu 85.1 ms -> 86.5 ms (+1.6%) ±27.1 ms
+    | same    memory.rss.peak 9.49 MiB -> 9.49 MiB (-0.0576%) ±7.27 KiB
+    | verdict: no significant change (0 better, 0 worse; 23 unchanged within ±5% or noise)
+    | stdout: differs (16 B -> 17 B)
+c85  hf-def     commands 2  characters 1490
+    | Benchmark 1: "<scratch>/mkt/bin/workload_f.exe" "@<scratch>/mkt/work/a.txt" (38 runs)
+    |                 mean     ±       σ          min     …     max
+    |   Wall Time     99.4 ms  ±    26.8 ms      71.4 ms  …   154.7 ms
+    |  
+    | Benchmark 2: "<scratch>/mkt/bin/workload_f.exe" "@<scratch>/mkt/work/b.txt" (32 runs)
+    |                 mean     ±       σ          min     …     max
+    |   Wall Time    107.6 ms  ±    22.1 ms      83.9 ms  …   174.0 ms            +8.3%
+    |  
+    | Metric: Wall-clock time
+    | Command 1: "<scratch>/mkt/bin/workload_f.exe" "@<scratch>/mkt/work/a.txt"
+    | Command 2: "<scratch>/mkt/bin/workload_f.exe" "@<scratch>/mkt/work/b.txt"
+    | 
+    | t = -1.41, p = 0.163
+    | 
+    | No statistically significant difference in mean value was detected (p >= 0.05).
+c85  pyperf-10  commands 3  characters 862
+    | ..........
+    | WARNING: the benchmark result may be unstable
+    | * the standard deviation (24.3 ms) is 22% of the mean (109 ms)
+    | 
+    | Try to rerun the benchmark with more runs, values and/or loops.
+    | Run 'python.exe -m pyperf system tune' command to reduce the system jitter.
+    | Use pyperf stats, pyperf dump and pyperf hist to analyze results.
+    | Use --quiet option to hide these warnings.
+    | 
+    | w: Mean +- std dev: 109 ms +- 24 ms
+    | ..........
+    | WARNING: the benchmark result may be unstable
+    | * the standard deviation (28.2 ms) is 23% of the mean (123 ms)
+    | 
+    | Try to rerun the benchmark with more runs, values and/or loops.
+    | Run 'python.exe -m pyperf system tune' command to reduce the system jitter.
+    | Use pyperf stats, pyperf dump and pyperf hist to analyze results.
+    | Use --quiet option to hide these warnings.
+    | 
+    | w: Mean +- std dev: 123 ms +- 28 ms
+    | Benchmark hidden because not significant (1): w
+c85  asv-def    commands 3  characters 1554
+    | · Discovering benchmarks
+    | · Running 1 total benchmarks (1 commits * 1 environments * 1 benchmarks)
+    | [ 0.00%] · For m commit 8ace0924 <master>:
+    | [ 0.00%] ·· Building for existing-py<scratch>_mkt_venv_Scripts_python.exe
+    | [ 0.00%] ·· Benchmarking existing-py<scratch>_mkt_venv_Scripts_python.exe
+    | [50.00%] ··· Running (cmd.time_cmd--).
+    | [100.00%] ··· cmd.time_cmd                                             114±20ms
+    | · Discovering benchmarks
+    | · Running 1 total benchmarks (1 commits * 1 environments * 1 benchmarks)
+    | [ 0.00%] · For m commit 8ace0924 <master>:
+    | [ 0.00%] ·· Building for existing-py<scratch>_mkt_venv_Scripts_python.exe
+    | [ 0.00%] ·· Benchmarking existing-py<scratch>_mkt_venv_Scripts_python.exe
+    | [50.00%] ··· Running (cmd.time_cmd--).
+    | [100.00%] ··· cmd.time_cmd                                             124±10ms
+    | 
+    | All benchmarks:
+    | 
+    | | Change   | Before [f9b2294f] <master~1>   | After [8ace0924] <master>   |   Ratio | Benchmark (Parameter)   |
+    | |----------|--------------------------------|-----------------------------|---------|-------------------------|
+    | |          | 114±20ms                       | 124±10ms                    |    1.09 | cmd.time_cmd            |
+py   wz-new     commands 2  characters 1640
+py   wz-030-r5  commands 2  characters 1433
+py   hf-def     commands 2  characters 1578
+py   pyperf-10  commands 3  characters 892
+py   asv-def    commands 3  characters 1554
+wz native 75/25 (4 s): ['hot          73% hot_a() · 27% hot_b()']
+wz python 75/25 (4 s): ['hot          76% _PyEval_EvalFrameDefault · 17% [python313.dll] (no symbol) · 3% PyFloat_FromDouble']
+py-spy exit 0 
+py-spy> Wrote raw flamegraph data to '<scratch>/mkt/work/pyspy.txt'. Samples: 383 Errors: 0
+py-spy> You can use the flamegraph.pl script from https://github.com/brendangregg/flamegraph to generate a SVG
+
+py-spy python 75/25 (4 s), top: [('hot_a (py_hot.py:4)', '72.1%'), ('hot_b (py_hot.py:8)', '27.9%')]
