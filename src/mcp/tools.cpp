@@ -38,7 +38,7 @@ json mcp_tool_list() {
       {{{"name", "collect"},
         {"description",
          "Run a command under native observation (time, CPU, memory, GPU, I/O, PMU, ...) and store it as a run. "
-         "Returns every resource shallowly with the most severe one expanded; unknowns are explicit."},
+         "Returns every resource shallowly with the most used one expanded; unknowns are explicit."},
         {"inputSchema",
          schema({{"command", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 1},
                               {"description", "argv, executed without a shell; use [\"sh\",\"-c\",\"...\"] if needed"}}},
@@ -50,6 +50,8 @@ json mcp_tool_list() {
                  {"compare", {{"type", "string"},
                               {"description", "run to diff against in the same call (e.g. 'baseline'); "
                                               "includes whether stdout is byte-identical"}}},
+                 {"ignore_output", {{"type", "string"},
+                                    {"description", "regex; matching text does not count when outputs are compared"}}},
                  {"cwd", {{"type", "string"}}},
                  {"repeat", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10}, {"description", "repetitions; 0 = automatic, 10"}}},
                  {"timeout_s", {{"type", "number"}, {"description", "per repetition, max 600"}}},
@@ -108,6 +110,7 @@ json mcp_call_tool(std::unique_ptr<Db>& db, const std::string& db_path, const js
       c.label = arg<std::string>(a, "label", "");
       c.compare = arg<std::string>(a, "compare", "");
       c.setup = arg<std::vector<std::string>>(a, "setup", {});
+      c.ignore_output = arg<std::string>(a, "ignore_output", "");
       c.cwd = arg<std::string>(a, "cwd", "");
       c.repeat = arg<int>(a, "repeat", 1);
       c.timeout_s = arg<double>(a, "timeout_s", 0);

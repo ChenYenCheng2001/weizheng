@@ -81,6 +81,22 @@ def main():
                    "import time; time.sleep(5)", code=124)["status"] == "timeout"
         assert cli("collect", "--", str(Path(tmp) / "missing.exe"), code=127)["status"] == "error"
 
+        # --tee: the program's bytes, once, and the report on stderr. --ignore-output: matching text does not count.
+        tee = subprocess.run([wz, "run", "--db", db, "--tee", "--repeat", "2", "--", sys.executable, "-c",
+                              "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\n'); sys.stderr.write('oops')"],
+                             capture_output=True, timeout=15)
+        assert tee.stdout == b"a\r\nb\n" and tee.stderr.startswith(b"oops") and b"\ntime " in tee.stderr, tee
+        timed = [sys.executable, "-c", "import time; print('sum 42 in', time.time_ns(), 'ns')"]
+        for label, extra in (("timed", []), ("again", ["--compare", "timed"])):
+            compared = cli("collect", "--label", label, "--ignore-output", "[0-9]+ ns", *extra, "--", *timed)
+        assert compared["diff"]["output"]["stdout"]["state"] == "differs", compared["diff"]["output"]
+        assert compared["diff"]["output"]["stdout"]["state_ignoring"] == "identical", compared["diff"]["output"]
+        wrong = subprocess.run([wz, "query", "--db", db, "last", "--node", "process", "--sort", "kernel.time"],
+                               text=True, capture_output=True, timeout=15)
+        assert wrong.returncode == 1 and "cannot sort process nodes by 'kernel.time'" in wrong.stderr, wrong
+        rules = subprocess.run([wz, "--rules"], text=True, capture_output=True, timeout=15).stdout
+        assert rules == (Path(__file__).parent.parent / "agent" / "wz.md").read_text(encoding="utf-8"), rules
+
         if sys.platform == "win32":
             commands(wz, db, Path(tmp))
         folders(wz, Path(tmp))

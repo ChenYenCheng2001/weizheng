@@ -61,11 +61,12 @@ json context_diff(const Db& db, int64_t a, int64_t b) {
 // Whole-output equality from the stored digests (schema v2). Unknown when either side has none.
 json output_diff(const Db& db, int64_t a, int64_t b) {
   auto load = [&](int64_t id) {
-    Stmt s = db.prepare("SELECT stdout_bytes, stdout_sha256, stderr_bytes, stderr_sha256 FROM runs WHERE id=?1");
+    Stmt s = db.prepare("SELECT stdout_bytes, stdout_sha256, stderr_bytes, stderr_sha256, "
+                        "json_extract(conditions, '$.output_compared') FROM runs WHERE id=?1");
     s.bind(1, id);
     s.step();
-    return std::array<json, 4>{opt_json(s.opt_i64(0)), s.null(1) ? json() : json(s.text(1)), opt_json(s.opt_i64(2)),
-                               s.null(3) ? json() : json(s.text(3))};
+    return std::array<json, 5>{opt_json(s.opt_i64(0)), s.null(1) ? json() : json(s.text(1)), opt_json(s.opt_i64(2)),
+                               s.null(3) ? json() : json(s.text(3)), s.null(4) ? json() : json::parse(s.text(4))};
   };
   const auto x = load(a), y = load(b);
   json out = json::object();
@@ -74,6 +75,10 @@ json output_diff(const Db& db, int64_t a, int64_t b) {
     std::string state = "unknown";
     if (!x[i + 1].is_null() && !y[i + 1].is_null()) state = x[i + 1] == y[i + 1] ? "identical" : "differs";
     out[stream] = {{"state", state}, {"a_bytes", x[i]}, {"b_bytes", y[i]}, {"a_sha256", x[i + 1]}, {"b_sha256", y[i + 1]}};
+    if (x[4].is_null() && y[4].is_null()) continue;  // --ignore-output: comparable only if both runs ignored the same text
+    out[stream]["ignoring"] = (y[4].is_null() ? x : y)[4]["ignore"];
+    const bool both = !x[4].is_null() && !y[4].is_null() && x[4]["ignore"] == y[4]["ignore"];
+    out[stream]["state_ignoring"] = !both ? "unknown" : x[4][stream] == y[4][stream] ? "identical" : "differs";
   }
   return out;
 }
@@ -255,9 +260,12 @@ std::string render_diff(const json& j) {
       s += std::string(stream) + ": " + st;
       if (st == "identical")
         s += " (" + std::to_string(o["a_bytes"].get<int64_t>()) + " B, sha256 " + o["a_sha256"].get<std::string>().substr(0, 12) + ")";
-      else if (st == "differs")
+      else if (st == "differs") {
         s += " (" + std::to_string(o["a_bytes"].get<int64_t>()) + " B -> " + std::to_string(o["b_bytes"].get<int64_t>()) + " B)";
-      else
+        if (o.contains("ignoring"))
+          s += "; without '" + o["ignoring"].get<std::string>() + "': " +
+               (o["state_ignoring"] == "unknown" ? "unknown, not ignored in both runs" : o["state_ignoring"].get<std::string>());
+      } else
         s += " (no full-output digest for one of the runs)";
       s += "\n";
     }

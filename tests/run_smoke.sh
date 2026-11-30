@@ -37,6 +37,18 @@ grep -q '^stdout: identical' <<<"$out" || fail "label from another folder"
 [[ ! -e sub/deep/.wz ]] || fail "second database in a subfolder"
 [[ $(cat .wz/.gitignore) == '*' ]] || fail "the database must ignore itself in git"
 
+# --tee: the program's output is the caller's, unchanged and once; the report goes to stderr.
+got=$("$wz" run --tee --repeat 2 -- sh -c 'echo one; sleep 0.2; echo two; echo oops >&2' 2>report)
+out=$(cat report)
+[[ $got == $'one\ntwo' ]] || fail "tee: stdout is '$got'"
+[[ $(grep -c '^oops$' report) -eq 1 ]] || fail "tee: stderr"
+grep -q '^time ' report || fail "tee: report on stderr"
+out=$("$wz" run --tee -- sh -c 'echo first; sleep 0.2; seq 100000' 2>/dev/null | head -n 1) || true
+[[ $out == first ]] || fail "tee into a pipe that closes"
+
+out=$("$wz" --rules)
+grep -q 'wz run --repeat auto --' <<<"$out" || fail "rules"
+
 rc=0
 out=$("$wz" run -- sh -c 'exit 3' 2>&1) || rc=$?
 [[ $rc -eq 3 ]] || fail "exit code $rc, want 3"

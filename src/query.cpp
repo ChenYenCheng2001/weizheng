@@ -1,4 +1,4 @@
-// query: shallow-everywhere summary that expands only the most severe branch, plus
+// query: shallow-everywhere summary that expands only the group with the largest share of a capacity, plus
 // targeted views (metric prefix, nodes, trace, events, read-only SQL, registry).
 
 #include <sqlite3.h>
@@ -144,7 +144,8 @@ json unknown_groups(const std::vector<MetricRow>& rows, std::vector<std::string>
 
 json node_listing(const std::vector<MetricRow>& rows, std::string_view kind, std::string sort, int top,
                   const Db* db = nullptr, int64_t run = 0) {
-  if (sort.empty()) sort = primary_metric(kind);
+  const bool chosen = !sort.empty();
+  if (!chosen) sort = primary_metric(kind);
   struct N {
     std::string key, name;
     json metrics = json::object();
@@ -171,6 +172,17 @@ json node_listing(const std::vector<MetricRow>& rows, std::string_view kind, std
     n.metrics[r.metric] = opt_json(r.value);
     if (r.metric == sort && r.value) n.rank = *r.value;
   }
+  if (chosen) {  // an unranked list that looks ranked is worse than an error
+    std::set<std::string> have;
+    for (const auto& r : rows)
+      if (r.node_kind == kind) have.insert(r.metric);
+    if (!have.count(sort)) {
+      std::string list;
+      for (const auto& m : have) list += (list.empty() ? "" : ", ") + m;
+      throw std::runtime_error("cannot sort " + std::string(kind) + " nodes by '" + sort + "'" +
+                               (list.empty() ? ": they have no metrics in this run" : "; they have: " + list));
+    }
+  }
   std::vector<N*> v;
   for (auto& [k, n] : nodes) v.push_back(&n);
   std::sort(v.begin(), v.end(), [](N* a, N* b) { return a->rank > b->rank; });
@@ -196,7 +208,7 @@ json summary(const Db& db, int64_t run, const Budget& b) {
 
   const bool gpu_attributed = target_uses_gpu(rows);
   std::map<std::string, json> items;  // group -> shallow items
-  std::map<std::string, std::pair<double, std::string>> severity;
+  std::map<std::string, std::pair<double, std::string>> largest;  // group -> largest share of a capacity, and its metric
   std::map<std::string, json> all_items;  // group -> every resource-node item
   for (const auto& r : rows) {
     if (r.status != "ok" || !is_resource_node(r.node_kind)) continue;
@@ -206,26 +218,26 @@ json summary(const Db& db, int64_t run, const Budget& b) {
     const json it = item(r, idx, wall);
     if (d->parent != g && !is_capacity_only(*d)) all_items[g].push_back(it);  // what expansion adds
     if (it.contains("share") && (d->scope != "device" || gpu_attributed)) {
-      auto& s = severity[g];
+      auto& s = largest[g];
       if (it["share"].get<double>() > s.first) s = {it["share"].get<double>(), r.metric};
     }
     if (d->parent == g && !is_capacity_only(*d)) items[g].push_back(it);
   }
   json groups = json::array();
-  std::string worst;
-  double worst_sev = 0;
+  std::string top_group;  // what to show more of; a large share is not yet a bottleneck
+  double top_share = 0;
   for (auto g : kGroups) {
     const std::string gs(g);
     if (!items.count(gs)) continue;
     json grp = {{"group", gs}, {"items", items[gs]}};
     if (gs == "gpu" && !gpu_attributed) {
       grp["attribution"] = "device-wide";  // other processes, idle draw
-    } else if (auto it = severity.find(gs); it != severity.end()) {
-      grp["severity"] = it->second.first;
-      grp["severity_metric"] = it->second.second;
-      if (it->second.first > worst_sev) {
-        worst_sev = it->second.first;
-        worst = gs;
+    } else if (auto it = largest.find(gs); it != largest.end()) {
+      grp["share"] = it->second.first;
+      grp["share_metric"] = it->second.second;
+      if (it->second.first > top_share) {
+        top_share = it->second.first;
+        top_group = gs;
       }
     }
     groups.push_back(grp);
@@ -264,10 +276,10 @@ json summary(const Db& db, int64_t run, const Budget& b) {
       j["warnings"].push_back(w);
     }
   }
-  if (!worst.empty()) {
-    json ex = {{"group", worst}, {"severity", worst_sev}, {"severity_metric", severity[worst].second},
-               {"items", all_items.count(worst) ? all_items[worst] : json::array()}};
-    if (auto k = detail_kind_of(worst); !k.empty()) {
+  if (!top_group.empty()) {
+    json ex = {{"group", top_group}, {"share", top_share}, {"share_metric", largest[top_group].second},
+               {"items", all_items.count(top_group) ? all_items[top_group] : json::array()}};
+    if (auto k = detail_kind_of(top_group); !k.empty()) {
       json nl = node_listing(rows, k, "", std::min(5, b.max_rows));
       if (!nl["nodes"].empty()) ex["nodes"] = nl;
     }
@@ -763,7 +775,7 @@ std::string render_query(const json& j) {
       for (const auto& w : j["warnings"]) s += "! " + w.get<std::string>() + "\n";
     for (const auto& g : j["groups"]) {
       std::string name = g["group"].get<std::string>();
-      if (g.contains("severity")) name += " " + pct(g["severity"].get<double>());
+      if (g.contains("share")) name += " " + pct(g["share"].get<double>());
       else if (g.contains("attribution")) name += " (device-wide, no target use seen)";
       name.resize(std::max<std::size_t>(name.size(), 12), ' ');
       s += name + " " + join_items(g["items"], false) + "\n";
@@ -784,8 +796,8 @@ std::string render_query(const json& j) {
     }
     if (j.contains("expanded")) {
       const auto& e = j["expanded"];
-      s += "> " + e["group"].get<std::string>() + " expanded (most severe: " + pct(e["severity"].get<double>()) + " " +
-           strip_group(e["severity_metric"].get<std::string>()) + "): " + join_items(e["items"], false) + "\n";
+      s += "> " + e["group"].get<std::string>() + " expanded (largest share: " + pct(e["share"].get<double>()) + " " +
+           strip_group(e["share_metric"].get<std::string>()) + "): " + join_items(e["items"], false) + "\n";
       if (e.contains("nodes")) s += "  top " + e["nodes"]["kind"].get<std::string>() + ":\n" + render_nodes(e["nodes"], "    ");
     }
     for (const auto& u : j["unknown"]) {

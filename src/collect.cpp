@@ -2,26 +2,34 @@
 
 #ifdef __linux__
 #include <dirent.h>
-#include <signal.h>
 #include <unistd.h>
 #endif
-#ifndef _WIN32
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <signal.h>
 #include <time.h>
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <random>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 #include "clock.hpp"
 #include "metrics.hpp"
@@ -246,6 +254,77 @@ Digest digest_of(const fs::path& path) {
   return {static_cast<int64_t>(total), hex};
 }
 
+// --ignore-output: the digest of a captured stream without the matching text. The stream, its own digest and its tail stay
+// as they are. Only the first 1000 characters of a line are searched, so that std::regex cannot exhaust the stack.
+Digest digest_without(const fs::path& path, const std::regex& ignore) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return {};
+  fs::path filtered = path;
+  filtered += ".compared";
+  {
+    std::ofstream out(filtered, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+      const std::size_t n = std::min<std::size_t>(line.size(), 1000);
+      out << std::regex_replace(line.substr(0, n), ignore, "") << line.substr(n);
+      if (!in.eof()) out << '\n';
+    }
+  }
+  return digest_of(filtered);
+}
+
+// --tee: what the target writes also reaches the caller, while it runs. The target writes to the same files as without it.
+class Tee {
+ public:
+  Tee(bool on, const fs::path& out, const fs::path& err) {
+    if (!on) return;
+#ifdef _WIN32  // the same bytes: no second carriage return
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
+    thread_ = std::thread([this, out, err] {
+#ifndef _WIN32  // a caller that closes its pipe ends the copying, not wz
+      sigset_t pipe;
+      sigemptyset(&pipe);
+      sigaddset(&pipe, SIGPIPE);
+      pthread_sigmask(SIG_BLOCK, &pipe, nullptr);
+#endif
+      std::streamoff out_at = 0, err_at = 0;
+      for (std::unique_lock lock(mutex_);;) {
+        const bool last = done_.wait_for(lock, std::chrono::milliseconds(50), [this] { return finished_; });
+        copy(out, out_at, stdout);
+        copy(err, err_at, stderr);
+        if (last) return;
+      }
+    });
+  }
+  ~Tee() { finish(); }
+  void finish() {
+    if (!thread_.joinable()) return;
+    {
+      const std::lock_guard lock(mutex_);
+      finished_ = true;
+    }
+    done_.notify_one();
+    thread_.join();
+  }
+
+ private:
+  static void copy(const fs::path& from, std::streamoff& at, FILE* to) {
+    std::ifstream in(from, std::ios::binary);
+    if (!in || !in.seekg(at)) return;
+    char buf[16384];
+    while (in.read(buf, sizeof buf), in.gcount() > 0) {
+      at += in.gcount();
+      std::fwrite(buf, 1, static_cast<std::size_t>(in.gcount()), to);
+    }
+    std::fflush(to);
+  }
+  std::thread thread_;
+  std::mutex mutex_;
+  std::condition_variable done_;
+  bool finished_ = false;
+};
+
 // CollectArgs::setup (e.g. a build) runs once before measuring, unobserved. A failure aborts the call
 // with the command's own output, so a compile error costs one call instead of a separate build step.
 json run_setup(const CollectArgs& a, double timeout_s, [[maybe_unused]] const Budget& b) {
@@ -336,8 +415,17 @@ struct Rep {
   std::optional<int> exit_code, term_signal;
   int64_t t0 = 0, wall_ns = 0;
   std::string stdout_tail, stderr_tail, error;
-  Digest out_digest, err_digest;
+  Digest out_digest, err_digest, out_compared, err_compared;  // compared: without the text --ignore-output matches
 };
+
+void digest_output(Rep& rep, const CollectArgs& a, const fs::path& out, const fs::path& err) {
+  rep.out_compared = rep.out_digest = digest_of(out);
+  rep.err_compared = rep.err_digest = digest_of(err);
+  if (a.ignore_output.empty()) return;
+  const std::regex ignore(a.ignore_output);
+  rep.out_compared = digest_without(out, ignore);
+  rep.err_compared = digest_without(err, ignore);
+}
 
 bool is_on(std::string_view name, bool deep, const CollectArgs& a) {
   auto has = [](const std::vector<std::string>& v, std::string_view n) {
@@ -386,6 +474,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   ctx.tree.assign(1, Proc{ctx.root, 0});
   for (Collector* c : on) c->start(ctx);
 
+  Tee tee(a.tee, ctx.probe_dir + "/stdout", ctx.probe_dir + "/stderr");
   ctx.t0 = mono_ns();
   rep.t0 = ctx.t0;
   try {
@@ -424,6 +513,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
     }
   }
   rep.wall_ns = mono_ns() - ctx.t0;
+  tee.finish();  // before /proc/self/io is read
 
   ctx.final = true;
   refresh_tree(ctx);
@@ -464,8 +554,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
 
   rep.stdout_tail = tail_of(ctx.probe_dir + "/stdout", b.max_tail_bytes);
   rep.stderr_tail = tail_of(ctx.probe_dir + "/stderr", b.max_tail_bytes);
-  rep.out_digest = digest_of(ctx.probe_dir + "/stdout");
-  rep.err_digest = digest_of(ctx.probe_dir + "/stderr");
+  digest_output(rep, a, ctx.probe_dir + "/stdout", ctx.probe_dir + "/stderr");
   return rep;
 }
 #else
@@ -525,7 +614,9 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   const auto settings = collector_settings(a);
   const NativeObserve observe{interval_ns, b.max_nodes_per_kind,
                               [&](std::string_view c) { return settings.value(std::string(c), true); }};
+  Tee tee(a.tee, stdout_path, stderr_path);
   NativeExit result = run_native(a, timeout_s, stdout_path, stderr_path, &observe);
+  tee.finish();
   rep.status = result.status;
   rep.exit_code = result.exit_code;
   rep.term_signal = result.signal;
@@ -534,8 +625,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   rep.error = result.error;
   rep.stdout_tail = tail_of(stdout_path, b.max_tail_bytes);
   rep.stderr_tail = tail_of(stderr_path, b.max_tail_bytes);
-  rep.out_digest = digest_of(stdout_path);
-  rep.err_digest = digest_of(stderr_path);
+  digest_output(rep, a, stdout_path, stderr_path);
   const auto wall = static_cast<double>(rep.wall_ns) / 1e9;
   const auto cpu = result.user_s && result.system_s
                        ? std::optional<double>(*result.user_s + *result.system_s)
@@ -704,6 +794,11 @@ std::optional<int64_t> last_run_of(const Db& db, const CollectArgs& a) {
 json collect(Db& db, const CollectArgs& in, const Budget& b) {
   if (in.command.empty()) throw std::runtime_error("collect: missing command");
   CollectArgs a = in;
+  try {
+    const std::regex valid(a.ignore_output);
+  } catch (const std::regex_error&) {
+    throw std::runtime_error("ignore-output: not a regular expression: " + a.ignore_output);
+  }
   std::vector<std::string> notes;
   const auto collectors = collector_settings(a);
   {
@@ -752,6 +847,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   json rep_info = json::array();
   for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
     reps.push_back(run_once(a, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
+    a.tee = false;  // the output of one run, as without wz
     const Rep& r = reps.back();
     rep_info.push_back({{"status", r.status}, {"exit_code", opt_json(r.exit_code)},
                         {"term_signal", opt_json(r.term_signal)},
@@ -778,7 +874,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   const std::string out_tail = last.stdout_tail, err_tail = last.stderr_tail;
   const Digest out_digest = last.out_digest, err_digest = last.err_digest;
   for (const Rep& r : reps)
-    if (r.out_digest.sha256 != out_digest.sha256) {
+    if (r.out_compared.sha256 != last.out_compared.sha256) {
       notes.push_back("stdout differs across repetitions (stored digest is the last repetition's)");
       break;
     }
@@ -794,6 +890,8 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   cond["no_new_privs"] = false;
 #endif
   cond["samples"] = samples;
+  if (!a.ignore_output.empty())
+    cond["output_compared"] = {{"ignore", a.ignore_output}, {"stdout", last.out_compared.sha256}, {"stderr", last.err_compared.sha256}};
   if (!error.empty()) cond["error"] = error;
   if (!setup_info.is_null()) cond["setup"] = setup_info;
 

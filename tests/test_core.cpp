@@ -165,7 +165,7 @@ static void attribution_and_headline() {
   cpu_run("cpu_base", 2.0, 96.8, 0.0001, 0);
   cpu_run("cpu_cand", 1.0, 4.8, 0.004, 60.8 * mib);  // another process moved the device
   const json s = summary_of("cpu_base");
-  CHECK(!gpu_group(s).contains("severity") && gpu_group(s)["attribution"] == "device-wide");
+  CHECK(!gpu_group(s).contains("share") && gpu_group(s)["attribution"] == "device-wide");
   CHECK(!s.contains("expanded") || s["expanded"]["group"] != "gpu");
   CHECK(render_query(s).find("gpu (device-wide, no target use seen)") != std::string::npos);
 
@@ -189,7 +189,7 @@ static void attribution_and_headline() {
   synthetic_run(db, "wddm_used", {{"time.wall", 1.0, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
                                   {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
                                   {"gpu.process.memory.dedicated.sampled_max", 20 * mib, "ok"}});
-  CHECK(gpu_group(summary_of("wddm_used")).contains("severity"));
+  CHECK(gpu_group(summary_of("wddm_used")).contains("share"));
 
   // Ratios never decide: a faster program with a worse branch miss ratio and IPC is an improvement.
   synthetic_run(db, "ratio_base", {{"time.wall", 2.0, "ok"}, {"instruction.ipc", 1.2, "ok"},
@@ -200,11 +200,12 @@ static void attribution_and_headline() {
   d.b = "ratio_cand";
   CHECK(diff(db, d, Budget::cli())["verdict"] == "improvement");
 
-  // A target that does use the GPU keeps severity, expansion and GPU regressions.
+  // A target that does use the GPU keeps its share, expansion and GPU regressions.
   cpu_run("gpu_base", 1.0, 5, 0, 655 * mib);
   cpu_run("gpu_cand", 1.0, 50, 0, 655 * mib);
   const json g = summary_of("gpu_base");
-  CHECK(gpu_group(g).contains("severity") && !gpu_group(g).contains("attribution"));
+  CHECK(gpu_group(g).contains("share") && !gpu_group(g).contains("attribution"));
+  CHECK(render_query(g).find("expanded (largest share: ") != std::string::npos);
   CHECK(g["expanded"]["group"] == "gpu");
   d.a = "gpu_base";
   d.b = "gpu_cand";
@@ -261,6 +262,36 @@ static void repeat_auto() {
   x.command = {"false"};
   x.repeat = 0;
   CHECK(collect(db, x, Budget::cli())["repeat"] == 1);  // a failing program is not repeated
+}
+
+// A name that ranks nothing is refused, with the names that do.
+static void sort_names() {
+  Db db(temp_db());
+  const int64_t run = synthetic_run(db, "k", {{"time.wall", 1.0, "ok"}});
+  for (auto [key, seconds] : {std::pair{"fast", 0.1}, {"slow", 0.9}}) {
+    db.exec("INSERT INTO nodes(run_id,kind,key,name) VALUES(" + std::to_string(run) + ",'kernel','" + key + "','" + key + "')");
+    Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status) VALUES(?1,?2,?3,?4,?5,'ok')");
+    s.bind(1, run).bind(2, db.last_id()).bind(3, "cuda.kernel.time");
+    s.bind(4, static_cast<int64_t>(find_metric("cuda.kernel.time")->version)).bind(5, std::optional<double>(seconds));
+    s.run();
+  }
+  QueryArgs q;
+  q.run = "k";
+  q.node = "kernel";
+  CHECK(query(db, q, Budget::cli())["nodes"][0]["key"] == "slow");
+  q.sort = "cuda.kernel.time";
+  CHECK(query(db, q, Budget::cli())["nodes"][0]["key"] == "slow");
+  CHECK(render_query(query(db, q, Budget::cli())).find("900 ms  slow") != std::string::npos);
+  for (const char* wrong : {"kernel.time", "time.wall"}) {
+    q.sort = wrong;
+    std::string msg;
+    try {
+      query(db, q, Budget::cli());
+    } catch (const std::exception& e) {
+      msg = e.what();
+    }
+    CHECK(msg.find("they have: cuda.kernel.time") != std::string::npos);
+  }
 }
 
 static void formatting_and_budget() {
@@ -374,6 +405,31 @@ static void output_digest_and_compare() {
   CHECK(j["diff"]["output"]["stdout"]["state"] == "differs");
   CHECK(j["diff"]["a"]["label"] == "again");
 
+  // ignore_output: the matching text does not count, everything else does, and the raw digest stays.
+  CollectArgs g;
+  auto printing = [&](const char* text, const char* ignore, const char* against) {
+    g.command = {"/bin/sh", "-c", std::string("printf '") + text + "'"};
+    g.ignore_output = ignore;
+    g.compare = against;
+    return collect(db, g, Budget::cli());
+  };
+  g.label = "timed";
+  printing("sum 42 in 17 ms\n", "[0-9]+ ms", "");
+  g.label.clear();
+  j = printing("sum 42 in 5 ms\n", "[0-9]+ ms", "timed");
+  CHECK(j["diff"]["output"]["stdout"]["state"] == "differs" && j["diff"]["output"]["stdout"]["state_ignoring"] == "identical");
+  CHECK(render_collect_brief(j).find("without '[0-9]+ ms': identical") != std::string::npos);
+  CHECK(printing("sum 43 in 5 ms\n", "[0-9]+ ms", "timed")["diff"]["output"]["stdout"]["state_ignoring"] == "differs");
+  CHECK(printing("sum 42 in 5 ms", "[0-9]+ ms", "timed")["diff"]["output"]["stdout"]["state_ignoring"] == "differs");  // no newline
+  CHECK(printing("sum 42 in 5 ms\n", "", "timed")["diff"]["output"]["stdout"]["state_ignoring"] == "unknown");
+  std::string refused;
+  try {
+    printing("x", "[", "");
+  } catch (const std::exception& e) {
+    refused = e.what();
+  }
+  CHECK(refused.find("not a regular expression") != std::string::npos);
+
   // setup: runs before measuring, unobserved; a failure returns its output and records no run.
   const std::string built = (fs::temp_directory_path() / ("wz-built-" + std::to_string(getpid()))).string();
   CollectArgs s;
@@ -403,6 +459,7 @@ int main() {
       {"attribution_and_headline", attribution_and_headline},
       {"statistics", statistics},
       {"repeat_auto", repeat_auto},
+      {"sort_names", sort_names},
       {"formatting_and_budget", formatting_and_budget},
       {"collect_explicit_unknowns", collect_explicit_unknowns},
       {"collect_errors_and_timeout", collect_errors_and_timeout},
