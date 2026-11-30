@@ -51,7 +51,7 @@ El mismo agente (Claude Code, Haiku) en las mismas tareas de optimización:
 Media de 6 ejecuciones (7 en `matmul` sin `wz`), v0.3.0. El plan se fijó antes de la primera ejecución y cada diferencia tiene p < 0,05 tras la corrección de Holm. Un límite de uso la detuvo en 25 de 80 ejecuciones; todas las que terminaron pasaron una comprobación independiente. Las aceleraciones logradas no difieren significativamente, pero `matmul` alcanzó 11,0× con `wz` y 15,7× sin él (p = 0,35), así que parte del tiempo ahorrado puede ser optimización no hecha. Una ronda anterior coincidió en tokens y peticiones. Dos tareas pequeñas, un solo modelo, un solo equipo: [método y límites (en inglés)](BENCHMARKS.md).
 
 - **Preciso:** se comprueba en cada commit con programas de respuesta conocida.
-- **Ligero:** un cálculo tarda menos de un 1% más (medido en Windows).
+- **Sobrecarga en Windows:** menos de un 1% en un cálculo que usa poca memoria; en uno limitado por la memoria, el muestreo cambió el tiempo hasta un +15% y un −29% ([detalles](BENCHMARKS.md#overhead)). `--only cpu,memory` no muestrea.
 - **Honesto:** lo que no pudo medir se marca con `?` y el motivo, nunca como cero.
 
 Windows y Linux, con GPU NVIDIA: [qué registra (en inglés)](GUIDE.md#what-it-records). [Apache 2.0](LICENSE) · [Guía (en inglés)](GUIDE.md) · [Pruebas (en inglés)](BENCHMARKS.md)

@@ -51,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 6 次平均（`matmul` 沒有 `wz` 是 7 次），v0.3.0。計畫在第一次執行前就定好，每一項差異在 Holm 校正後都是 p < 0.05。額度用完，原定 80 次只跑了 25 次，跑完的每一次都通過獨立驗收。達到的加速沒有顯著差異，但 `matmul` 有 `wz` 是 11.0 倍、沒有是 15.7 倍（p = 0.35），省下的時間可能有一部分是少做了優化。先前一輪在 tokens 和請求數上結果一致。只有兩個小題目、一種模型、一台電腦：[方法與限制（英文）](BENCHMARKS.md)。
 
 - **準：** 每次提交都用已知答案的程式驗證。
-- **輕：** 純計算程式慢不到 1%（在 Windows 量測）。
+- **Windows 上的額外負擔：** 少用記憶體的計算程式慢不到 1%；吃記憶體的程式，取樣會讓時間偏差最多 +15% 到 −29%（[詳情](BENCHMARKS.md#overhead)）。`--only cpu,memory` 不取樣。
 - **誠實：** 量不到的標 `?` 並寫明原因，不會當成零。
 
 支援 Windows 與 Linux，含 NVIDIA GPU：[量測範圍（英文）](GUIDE.md#what-it-records)。[Apache 2.0](LICENSE) · [使用說明（英文）](GUIDE.md) · [基準測試（英文）](BENCHMARKS.md)

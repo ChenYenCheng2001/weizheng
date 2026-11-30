@@ -6,6 +6,26 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 **Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
 
+### Round 10: plan fixed before the first run, release rule not met
+
+Windows, Haiku, 60 of 60 runs, no interruption, every run passed the judge. Three arms, n = 10 per cell: no wz, v0.3.0 as released, and a candidate for v0.4.0 (not released) whose verdicts follow asv's rule and which repeats a command up to 10 times instead of 3. The plan, the analysis script and the rule for releasing it were fixed before.
+
+**The candidate is not released.** It had to be no slower than v0.3.0 (95% interval of the mean wall time not wholly above +15%), and it was slower: `matmul` 34.9 s to 55.5 s (+59%, interval +50% to +69%), `hotspot` 18.0 s to 28.1 s (+56%, +38% to +75%). Of the extra 20.6 s in `matmul`, 20.4 s are repetitions of the slow program; in `hotspot`, 6.7 s of 10.1 s.
+
+| Mean of 10 | without wz | candidate | | Holm | v0.3.0 |
+|---|---|---|---|---|---|
+| `matmul` context tokens | 173,683 | 77,066 | −56% | 0.00006 | 77,027 |
+| `matmul` API requests | 8.3 | 4.3 | −48% | 0.0002 | 4.3 |
+| `matmul` wall time | 83 s | 56 s | −33% | 0.0001 | 35 s |
+| `hotspot` context tokens | 140,238 | 81,541 | −42% | 0.0002 | 71,247 |
+| `hotspot` API requests | 7.7 | 4.5 | −42% | 0.0002 | 4.0 |
+| `hotspot` wall time | 35 s | 28 s | −19% | 0.044 | 18 s |
+
+Candidate against no wz: two-sided permutation test on the means, all arrangements, Holm over the six. Context and requests against v0.3.0: no worse in `matmul`; in `hotspot` the intervals are too wide to tell (context −7% to +40%).
+
+- **Stated speedups in `matmul` are wrong with wz.** Those the agent states agree with the judge within 30% in 1 of 10 runs, in both wz arms, and in 10 of 10 without wz: 10× to 16× against about 8×. The cause is in wz, see [Overhead](#overhead). In `hotspot` 10 of 10 agree with wz (both arms) and 1 of 10 without. Judged speedups, which all arms share, are measured without the part that causes it and do not differ significantly (`matmul` 8.5× without wz, 8.3× v0.3.0, 8.1× candidate; `hotspot` 50×, 50×, 48×).
+- Two small tasks, one model, one machine, in use by its owner.
+
 ### Round 9: plan fixed before the first run
 
 Windows, Haiku, the release archive of v0.3.0, rehearsed before the tag: `wz run` in the shell against no wz, set up as in round 8. The plan (20 runs per cell, six primary outcomes, Holm correction) was written down before the first run. **A usage limit stopped it after 25 of 80 runs:** n = 6 per cell, 7 for `matmul` without wz, whose last run the limit cut off; it counts as failed and is kept. No run was added or dropped. The other 24 passed the judge.
@@ -23,7 +43,7 @@ Two-sided permutation test on the means, all arrangements. Without the cut-off r
 
 - **The speedups:** `matmul` 15.7× without wz, 11.0× with it (p = 0.35; 18.1× and p = 0.15 without the cut-off run). `hotspot` 57.4× and 55.1× (p = 0.71). Both tasks were met in every finished run, but part of the time saved in `matmul` may be optimization not done.
 - Secondary, not corrected: tool calls −31% (p = 0.051) · −38% (0.002), cost −48% (0.014) · −28% (0.004), output tokens −55% (0.013) · −33% (0.002).
-- The speedup an agent states agrees with the judge within 30% in 50% of the wz runs of `matmul` (without wz 86%) and in 100% of `hotspot` (without wz 0%). The judge measures with wz from program start to exit, while agents without wz often time the shell too, which favours the wz arm.
+- The speedup an agent states agrees with the judge within 30% in 50% of the wz runs of `matmul` (without wz 86%) and in 100% of `hotspot` (without wz 0%). For `matmul`, round 10 found the cause in wz: sampling for hot functions changes the time of what it measures ([Overhead](#overhead)). An earlier version of this line explained the difference by how agents without wz time the shell; that can matter in `hotspot`, not in `matmul`.
 - Two small tasks, one model, one machine, in use by its owner.
 
 ### Round 8: as released
@@ -152,9 +172,26 @@ Wall time of the program under wz, median, against the same program without.
 
 | | Default collectors |
 |---|---|
-| Windows, one thread of computation | +0.8% (against wz with time and memory only) |
+| Windows, one thread of computation that uses little memory | +0.8% (against wz with time and memory only) |
+| Windows, `matmul`, 4 s, memory-bound | **+15%** |
+| Windows, `matmul` with its loops swapped, 0.3–0.6 s | **−29%**, not stable (see below) |
+| Windows, `hotspot`, 1 s | −1% |
 | Linux, 4 threads of computation | +1.4% |
 | Linux, 512 MiB of memory | +3.2% |
 | Linux, GPU | −0.7% (noise) |
+
+An earlier version of this table had only the first Windows row and said nothing about memory-bound programs.
+
+**The three `matmul` and `hotspot` rows** are the released v0.3.0, 12 runs each in random order, against a plain timer (process creation to exit), taken after round 10 to find the cause of its wrong speedups:
+
+| Median wall time (lowest to highest) | `matmul` | `matmul`, loops swapped | `hotspot` |
+|---|---|---|---|
+| Plain timer | 4.07 s (3.70–5.18) | 0.51 s (0.33–0.61) | 0.97 s (0.92–1.02) |
+| wz, time and memory only | 4.00 s (3.71–4.10) | 0.51 s (0.31–0.59) | 0.99 s (0.92–1.04) |
+| wz, all but hot functions | 4.09 s (3.88–4.41) | 0.44 s (0.31–0.58) | 0.99 s (0.95–1.04) |
+| wz, time, memory and hot functions | 4.78 s (4.67–4.87) | 0.36 s (0.32–0.45) | 0.94 s (0.91–1.06) |
+| wz, default | 4.68 s (4.52–4.88) | 0.37 s (0.33–0.40) | 0.96 s (0.93–1.02) |
+
+Hot-function sampling (100 Hz, on by default) is what changes the time: it slows the slow program and speeds up the fast one, so a speedup from one to the other is overstated. Why the fast program gets faster is not known. Without sampling its time falls in two groups, about 0.3 s and about 0.5 s and more, and it differs which of them is the median: in a second set of 8 runs (a development build) the plain timer gave 0.33 s, and wz 0.37 s by default. Sampled, the time is 0.3 to 0.45 s in every set. The slow program was 6–15% slower in every set. One machine (Ryzen 7 5800X); Linux, where the kernel samples, has not been checked this way. Until it is fixed, `wz run --only cpu,memory` does not sample. Reproduce: `python validation/sampler_effect.py WZ`.
 
 Optional Linux probes cost more: the heap probe +59% on a loop that only calls malloc and free, CUDA tracing +14% on a launch-heavy loop.
