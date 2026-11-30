@@ -5,13 +5,13 @@
 [English](README.md) · 繁體中文 · [日本語](README.ja.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Español](README.es.md)
 
 ```console
-$ wz run --repeat 3 -- ./scan      # 修改前
-time         wall 904 ms ±2.96 ms · cpu 897 ms ±2.9 ms
-hot          94% memcpy · 2% main · 2% memcmp
+$ wz run --repeat auto -- ./scan   # 修改前
+time         wall 965 ms ±28 ms · cpu 957 ms ±28.9 ms
+hot          94% memcpy · 3% [ntdll.dll] (no symbol) · 2% NtAllocateVirtualMemory
 
-$ wz run --repeat 3 -- ./scan      # 修改後
-better  time.wall 904 ms -> 12.9 ms (-98.6%) ±2.97 ms
-same    memory.rss.peak 9.17 MiB -> 9.03 MiB (-1.55%) ±342 KiB
+$ wz run --repeat auto -- ./scan   # 修改後
+better  time.wall 961 ms -> 14.2 ms (-98.5%) p=0.000 n=10+10
+~       memory.rss.peak 8.98 MiB -> 9.06 MiB (+0.957%) p=0.002 n=10+10
 stdout: identical (63 B, sha256 a8d5449cfc7d)
 ```
 
@@ -29,7 +29,11 @@ Linux（x86-64）：
 curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/install.sh | bash
 ```
 
-重新啟動 agent，Claude Code 就會在每個專案用 `wz` 量測。不用設定、不需要系統管理員權限、裡面沒有 LLM。[安裝程式會改動什麼（英文）](GUIDE.md#what-the-installer-changes)
+重新啟動終端機和 agent，然後告訴 agent：
+
+> 執行 `wz --rules`，把印出的內容一字不改地存進你適用於所有專案的指示。
+
+之後它就會用 `wz` 量測。安裝程式不會動你的 agent 檔案。不需要系統管理員權限、裡面沒有 LLM。[安裝程式會改動什麼（英文）](GUIDE.md#what-the-installer-changes)
 
 ## 有用嗎？
 

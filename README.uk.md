@@ -5,13 +5,13 @@
 [English](README.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [Русский](README.ru.md) · Українська · [Español](README.es.md)
 
 ```console
-$ wz run --repeat 3 -- ./scan      # до зміни
-time         wall 904 ms ±2.96 ms · cpu 897 ms ±2.9 ms
-hot          94% memcpy · 2% main · 2% memcmp
+$ wz run --repeat auto -- ./scan   # до зміни
+time         wall 965 ms ±28 ms · cpu 957 ms ±28.9 ms
+hot          94% memcpy · 3% [ntdll.dll] (no symbol) · 2% NtAllocateVirtualMemory
 
-$ wz run --repeat 3 -- ./scan      # після зміни
-better  time.wall 904 ms -> 12.9 ms (-98.6%) ±2.97 ms
-same    memory.rss.peak 9.17 MiB -> 9.03 MiB (-1.55%) ±342 KiB
+$ wz run --repeat auto -- ./scan   # після зміни
+better  time.wall 961 ms -> 14.2 ms (-98.5%) p=0.000 n=10+10
+~       memory.rss.peak 8.98 MiB -> 9.06 MiB (+0.957%) p=0.002 n=10+10
 stdout: identical (63 B, sha256 a8d5449cfc7d)
 ```
 
@@ -29,7 +29,11 @@ Linux (x86-64):
 curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/install.sh | bash
 ```
 
-Перезапустіть агента. Тепер Claude Code вимірює за допомогою `wz` у кожному проєкті. Без налаштувань, без прав адміністратора, без LLM усередині. [Що змінює інсталятор (англ.)](GUIDE.md#what-the-installer-changes)
+Перезапустіть термінал і агента та скажіть агенту:
+
+> Виконай `wz --rules` і дослівно збережи виведене у своїх інструкціях для всіх проєктів.
+
+Після цього він вимірює за допомогою `wz`. Інсталятор не чіпає файли агента. Без прав адміністратора, без LLM усередині. [Що змінює інсталятор (англ.)](GUIDE.md#what-the-installer-changes)
 
 ## Чи є користь?
 

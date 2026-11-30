@@ -5,13 +5,13 @@
 English · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Español](README.es.md)
 
 ```console
-$ wz run --repeat 3 -- ./scan      # before one edit
-time         wall 904 ms ±2.96 ms · cpu 897 ms ±2.9 ms
-hot          94% memcpy · 2% main · 2% memcmp
+$ wz run --repeat auto -- ./scan   # before one edit
+time         wall 965 ms ±28 ms · cpu 957 ms ±28.9 ms
+hot          94% memcpy · 3% [ntdll.dll] (no symbol) · 2% NtAllocateVirtualMemory
 
-$ wz run --repeat 3 -- ./scan      # after it
-better  time.wall 904 ms -> 12.9 ms (-98.6%) ±2.97 ms
-same    memory.rss.peak 9.17 MiB -> 9.03 MiB (-1.55%) ±342 KiB
+$ wz run --repeat auto -- ./scan   # after it
+better  time.wall 961 ms -> 14.2 ms (-98.5%) p=0.000 n=10+10
+~       memory.rss.peak 8.98 MiB -> 9.06 MiB (+0.957%) p=0.002 n=10+10
 stdout: identical (63 B, sha256 a8d5449cfc7d)
 ```
 
@@ -29,7 +29,11 @@ Linux (x86-64):
 curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/install.sh | bash
 ```
 
-Restart your agent. Claude Code now measures with `wz` in every project. No configuration, no administrator rights, no LLM inside. [What it changes](GUIDE.md#what-the-installer-changes)
+Restart your terminal and your agent, then tell the agent:
+
+> Run `wz --rules` and save what it prints in your instructions for all projects, word for word.
+
+From then on it measures with `wz`. The installer does not touch your agent's files. No administrator rights, no LLM inside. [What it changes](GUIDE.md#what-the-installer-changes)
 
 ## Does it help?
 

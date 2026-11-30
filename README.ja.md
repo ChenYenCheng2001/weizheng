@@ -5,13 +5,13 @@
 [English](README.md) · [繁體中文](README.zh-TW.md) · 日本語 · [Русский](README.ru.md) · [Українська](README.uk.md) · [Español](README.es.md)
 
 ```console
-$ wz run --repeat 3 -- ./scan      # 変更前
-time         wall 904 ms ±2.96 ms · cpu 897 ms ±2.9 ms
-hot          94% memcpy · 2% main · 2% memcmp
+$ wz run --repeat auto -- ./scan   # 変更前
+time         wall 965 ms ±28 ms · cpu 957 ms ±28.9 ms
+hot          94% memcpy · 3% [ntdll.dll] (no symbol) · 2% NtAllocateVirtualMemory
 
-$ wz run --repeat 3 -- ./scan      # 変更後
-better  time.wall 904 ms -> 12.9 ms (-98.6%) ±2.97 ms
-same    memory.rss.peak 9.17 MiB -> 9.03 MiB (-1.55%) ±342 KiB
+$ wz run --repeat auto -- ./scan   # 変更後
+better  time.wall 961 ms -> 14.2 ms (-98.5%) p=0.000 n=10+10
+~       memory.rss.peak 8.98 MiB -> 9.06 MiB (+0.957%) p=0.002 n=10+10
 stdout: identical (63 B, sha256 a8d5449cfc7d)
 ```
 
@@ -29,7 +29,11 @@ Linux（x86-64）：
 curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/install.sh | bash
 ```
 
-エージェントを再起動すると、Claude Code はすべてのプロジェクトで `wz` を使って計測します。設定も管理者権限も不要で、内部に LLM はありません。[インストーラーが変更するもの（英語）](GUIDE.md#what-the-installer-changes)
+ターミナルとエージェントを再起動し、エージェントにこう伝えます：
+
+> `wz --rules` を実行し、出力された内容を一字一句そのまま、すべてのプロジェクトに適用される指示に保存してください。
+
+以後、エージェントは `wz` で計測します。インストーラーはエージェントのファイルに触れません。管理者権限は不要で、内部に LLM はありません。[インストーラーが変更するもの（英語）](GUIDE.md#what-the-installer-changes)
 
 ## 効果はあるのか
 

@@ -8,6 +8,8 @@
 | `wz run --repeat auto -- ./app` | As many repetitions as a decision needs, so that noise is not taken for a change |
 | `wz run --repeat 20 -- ./app` | Exactly 20 repetitions |
 | `wz run --label old -- ./app` | Name a run; later `--compare old` compares with it |
+| `wz run --tee -- ./app` | Show the program's own output while it runs; the report goes to stderr |
+| `wz run --ignore-output '[0-9.]+ ms' -- ./app` | Text that matches does not count when outputs are compared |
 | `wz query last` | Everything recorded for the last run |
 | `wz query last --node function` | Hot functions |
 | `wz query last --trace time.wall` | How a number was measured, and its limits |
@@ -15,7 +17,8 @@
 | `wz mcp` | MCP server over stdio, for agents without a shell |
 
 - **Any command works:** programs, `npm test`, `python job.py`, scripts. `wz` starts what your shell would. For pipes and `&&`, use `wz run -- sh -c '...'`.
-- **The exit code is the program's**, so `wz run` can replace `time` in a script.
+- **The exit code is the program's**, so `wz run` can replace `time` in a script. The program gets an empty input, and writes to files instead of your terminal; `--tee` copies them to you, for the first repetition.
+- **`--ignore-output`** drops the matching text, not the line around it, and searches the first 1,000 characters of each line. Both runs need the same expression. What is stored and shown is the whole output.
 - **Verdicts** are about wall time, CPU time and peak memory of the program, and nothing else. Other changes are listed with a `*`. `trade-off` means one of them got better and another worse.
 - **A change counts** as asv decides it: the medians differ by a factor of 1.1 (about 10%) and the Mann-Whitney U test gives p < 0.002. Each line shows `p` and the repetitions of both runs; `~` means no difference beyond noise, `few` that there were too few repetitions to tell.
 - **`--repeat auto`** takes 10 repetitions (7 when they exceed 20 s, 30 s at most). A command slower than about 4 s gets too few to tell, and the verdict says so.
@@ -43,9 +46,10 @@ On Windows, 32-bit programs and programs under about 10 ms of CPU time have no h
 |---|---|---|
 | Program | `%LOCALAPPDATA%\weizheng` | `~/.local/bin/wz`, `~/.local/lib/wz`, `~/.local/share/weizheng` |
 | `PATH` | adds the `bin` folder to your user `PATH` | nothing; it tells you if `~/.local/bin` is missing |
-| Claude Code, if you have it | `~/.claude/rules/wz.md` | `~/.claude/rules/wz.md` |
 
-To uninstall, delete these and the `PATH` entry. Other agents: add the text of [agent/wz.md](agent/wz.md) to their instructions. The installer checks the archive against its published SHA-256. Set `WZ_NO_AGENT=1` or, on Windows, `WZ_NO_PATH=1` to skip a step.
+Nothing else: the files of your agent are left alone. To uninstall, delete these and the `PATH` entry. The installer checks the archive against its published SHA-256. On Windows, set `WZ_NO_PATH=1` to keep your `PATH` as it is.
+
+**Your agent:** `wz --rules` prints [how to use `wz`](agent/wz.md), in ten lines. Let the agent save it in its own instructions, or do it yourself (Claude Code: `~/.claude/rules/wz.md`). Versions up to 0.3.0 wrote that file for you; replace it after an update.
 
 ## Build from source
 
