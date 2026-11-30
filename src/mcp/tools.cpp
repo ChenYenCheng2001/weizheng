@@ -53,7 +53,7 @@ json mcp_tool_list() {
                  {"ignore_output", {{"type", "string"},
                                     {"description", "regex; matching text does not count when outputs are compared"}}},
                  {"cwd", {{"type", "string"}}},
-                 {"repeat", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10}, {"description", "repetitions; 0 = automatic, 10"}}},
+                 {"repeat", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10}, {"description", "timed repetitions, plus one for hot functions; 0 = automatic, up to 10"}}},
                  {"timeout_s", {{"type", "number"}, {"description", "per repetition, max 600"}}},
                  {"interval_ms", {{"type", "integer"}, {"minimum", 20}, {"description", "sampling interval, default 100"}}},
                  {"deep", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"alloc", "cuda", "all"}}}},

@@ -6,7 +6,7 @@
 |---|---|
 | `wz run -- ./app` | Measure, and compare with the last run of the same command in the same folder |
 | `wz run --repeat auto -- ./app` | As many repetitions as a decision needs, so that noise is not taken for a change |
-| `wz run --repeat 20 -- ./app` | Exactly 20 repetitions |
+| `wz run --repeat 20 -- ./app` | 20 timed repetitions, and one more for hot functions |
 | `wz run --label old -- ./app` | Name a run; later `--compare old` compares with it |
 | `wz run --tee -- ./app` | Show the program's own output while it runs; the report goes to stderr |
 | `wz run --ignore-output '[0-9.]+ ms' -- ./app` | Text that matches does not count when outputs are compared |
@@ -21,7 +21,8 @@
 - **`--ignore-output`** drops the matching text, not the line around it, and searches the first 1,000 characters of each line. Both runs need the same expression. What is stored and shown is the whole output.
 - **Verdicts** are about wall time, CPU time and peak memory of the program, and nothing else. Other changes are listed with a `*`. `trade-off` means one of them got better and another worse.
 - **A change counts** as asv decides it: the medians differ by a factor of 1.1 (about 10%) and the Mann-Whitney U test gives p < 0.002. Each line shows `p` and the repetitions of both runs; `~` means no difference beyond noise, `few` that there were too few repetitions to tell.
-- **`--repeat auto`** takes 10 repetitions (7 when they exceed 20 s, 30 s at most). A command slower than about 4 s gets too few to tell, and the verdict says so.
+- **`--repeat auto`** takes 10 repetitions, or 4 and more once they exceed 3 s and a comparison can be decided, 30 s at most. A slow command can end with too few to tell, and the verdict says so.
+- **Hot functions** come from one more run of the command that is not timed, because sampling changes the time. A single run (no `--repeat`) is timed while sampling, and wz says so.
 - **Lines starting with `?` are unknown**, with the reason and, after `->`, where the observation could come from. They are never zero.
 - **Where runs are kept:** `.wz/wz.db` in an existing `.wz` folder above you, else in the repository root. Git ignores it.
 

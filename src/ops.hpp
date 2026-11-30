@@ -35,6 +35,7 @@ struct CollectArgs {
   std::vector<std::string> setup;    // argv run once before measuring (e.g. a build); not observed
   bool tee = false;                  // pass the output of the first repetition on to wz's own stdout and stderr
   std::string ignore_output;         // regex: text that does not count when outputs are compared
+  std::vector<std::string> skip;     // set by collect: collectors that a repetition leaves out
 };
 
 struct QueryArgs {

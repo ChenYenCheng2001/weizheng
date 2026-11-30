@@ -263,6 +263,14 @@ json summary(const Db& db, int64_t run, const Budget& b) {
       j["warnings"] = json::array({w});
     }
   }
+  {
+    Stmt c = db.prepare("SELECT json_extract(conditions, '$.sampling') FROM runs WHERE id=?1");
+    c.bind(1, run);
+    if (c.step() && !c.null(0) && c.text(0) == "timed") {
+      if (!j.contains("warnings")) j["warnings"] = json::array();
+      j["warnings"].push_back("timed while sampling hot functions, which can change the time; --repeat 2 or more does not");
+    }
+  }
   if (const Samples samples = load_samples(db, run); samples.count("time.wall") && samples.at("time.wall").size() >= 3) {
     const auto& v = samples.at("time.wall");
     const double mean = std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());

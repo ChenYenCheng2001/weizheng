@@ -427,10 +427,17 @@ void digest_output(Rep& rep, const CollectArgs& a, const fs::path& out, const fs
   rep.err_compared = digest_without(err, ignore);
 }
 
+#ifdef __APPLE__
+constexpr bool kCanSample = false;
+#else
+constexpr bool kCanSample = true;
+#endif
+
 bool is_on(std::string_view name, bool deep, const CollectArgs& a) {
   auto has = [](const std::vector<std::string>& v, std::string_view n) {
     return std::find(v.begin(), v.end(), n) != v.end();
   };
+  if (has(a.skip, name)) return false;
   if (deep) return has(a.deep, name) || has(a.deep, "all");
   return a.only.empty() || has(a.only, name);
 }
@@ -714,6 +721,24 @@ Output merge(std::vector<Rep>& reps) {
   return out;
 }
 
+// Stopping a thread to see where it is changes how long the program takes, so with several repetitions hot functions come
+// from one more that is not timed. Everything else of that one is dropped.
+void take_profile(Output& out, std::optional<Rep>& sampled, const std::string& why_none) {
+  constexpr std::string_view prefix = "instruction.profile.";
+  std::erase_if(out.metrics, [&](const MetricValue& m) { return m.metric.starts_with(prefix); });
+  if (!sampled || sampled->status != "ok") {
+    for (const auto& d : kMetrics)
+      if (d.id.starts_with(prefix)) out.missing(std::string(d.id), Status::Unknown, why_none);
+    return;
+  }
+  for (auto& m : sampled->out.metrics)
+    if (m.metric.starts_with(prefix)) out.metrics.push_back(std::move(m));
+  for (auto& n : sampled->out.nodes)
+    if (n.ref.kind == "function" || n.ref.kind == "dso") out.nodes.push_back(std::move(n));
+  for (auto& r : sampled->out.relations)
+    if (r.src.kind == "function") out.relations.push_back(std::move(r));
+}
+
 std::size_t cap_events(std::vector<Event>& ev, std::size_t max) {
   if (ev.size() <= max) return 0;
   const std::size_t stride = (ev.size() + max - 1) / max;
@@ -841,13 +866,20 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   ins.run();
   const int64_t run = db.last_id();
 
+  const bool sampling = kCanSample && is_on("profile", false, a), separate = sampling && repeat > 1;
+  CollectArgs timed = a;
+  if (separate) timed.skip = {"profile"};
+  std::size_t other = 0;  // repetitions of the run to compare with
+  if (compare_id)
+    if (const Samples s = load_samples(db, *compare_id); s.count("time.wall")) other = s.at("time.wall").size();
+
   Samples samples;
   double seconds = 0;
   std::vector<Rep> reps;
   json rep_info = json::array();
   for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
-    reps.push_back(run_once(a, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
-    a.tee = false;  // the output of one run, as without wz
+    reps.push_back(run_once(timed, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
+    timed.tee = false;  // the output of one run, as without wz
     const Rep& r = reps.back();
     rep_info.push_back({{"status", r.status}, {"exit_code", opt_json(r.exit_code)},
                         {"term_signal", opt_json(r.term_signal)},
@@ -857,7 +889,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
       if (m.node == run_node() && m.value && std::find(std::begin(kDeciding), std::end(kDeciding), m.metric) != std::end(kDeciding))
         samples[m.metric].push_back(*m.value);
     seconds += static_cast<double>(r.wall_ns) / 1e9;
-    if (automatic && (r.status != "ok" || enough(reps.size(), seconds))) break;
+    if (automatic && (r.status != "ok" || enough(reps.size(), seconds, other))) break;
   }
   std::erase_if(samples, [&](const auto& s) { return s.second.size() != reps.size(); });  // all repetitions or none
   const Rep& last = reps.back();
@@ -867,6 +899,19 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
       status = r.status;
       break;
     }
+  std::optional<Rep> sampled;
+  std::string why_no_profile = "no repetition for hot functions: the timed ones ended with status " + status;
+  if (separate && status == "ok" && !g_interrupted) {
+    CollectArgs s = a;
+    s.only = {"profile"};
+    s.deep.clear();
+    s.tee = false;
+    sampled = run_once(s, b, timeout, int64_t{interval_ms} * 1'000'000, nullptr);
+    if (sampled->status != "ok") {
+      why_no_profile = "the repetition for hot functions ended with status " + sampled->status;
+      notes.push_back(why_no_profile + "; it is not timed");
+    }
+  }
   const std::string error = last.error;
   const auto exit_code = last.exit_code;
   const auto term_signal = last.term_signal;
@@ -880,6 +925,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
     }
 
   Output out = merge(reps);
+  if (separate) take_profile(out, sampled, why_no_profile);
   const std::size_t dropped = cap_events(out.events, b.max_events);
 
   json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", reps.size()},
@@ -890,6 +936,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   cond["no_new_privs"] = false;
 #endif
   cond["samples"] = samples;
+  cond["sampling"] = separate ? "separate" : sampling ? "timed" : "off";  // was the time taken while sampling?
   if (!a.ignore_output.empty())
     cond["output_compared"] = {{"ignore", a.ignore_output}, {"stdout", last.out_compared.sha256}, {"stderr", last.err_compared.sha256}};
   if (!error.empty()) cond["error"] = error;

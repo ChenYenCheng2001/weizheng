@@ -81,6 +81,18 @@ def main():
                    "import time; time.sleep(5)", code=124)["status"] == "timeout"
         assert cli("collect", "--", str(Path(tmp) / "missing.exe"), code=127)["status"] == "error"
 
+        # Hot functions come from one more run that is not timed; a single run is executed once.
+        log = Path(tmp) / "executions"
+        for repeat, executions in (("3", 4), ("1", 1)):
+            log.unlink(missing_ok=True)
+            run = cli("collect", "--repeat", repeat, "--", sys.executable, "-c",
+                      "import sys; open(sys.argv[1], 'a').write('x'); sum(range(3000000))", str(log))
+            executions = executions if sys.platform != "darwin" else int(repeat)
+            assert run["repeat"] == int(repeat) and len(log.read_text()) == executions, (run["repeat"], log.read_text())
+            hot = run["summary"].get("hot")
+            assert hot or sys.platform != "win32", run["summary"]
+            assert ("timed while sampling" in str(run["summary"])) == (repeat == "1" and sys.platform != "darwin"), run["summary"]
+
         # --tee: the program's bytes, once, and the report on stderr. --ignore-output: matching text does not count.
         tee = subprocess.run([wz, "run", "--db", db, "--tee", "--repeat", "2", "--", sys.executable, "-c",
                               "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\n'); sys.stderr.write('oops')"],

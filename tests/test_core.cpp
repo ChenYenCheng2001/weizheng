@@ -2,13 +2,17 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "collectors/collector.hpp"
@@ -238,7 +242,9 @@ static void statistics() {
   CHECK(compare(a, {60, 61, 62, 63, 64}, 0.05).p > 0.002);      // five against five cannot reach it
   CHECK(!compare(a, {60, 61, 62, 63, 64}, 0.05).possible && smallest_p(7, 7) < kAlpha && smallest_p(6, 6) >= kAlpha);
   CHECK(mann_whitney({1, 1, 1, 2}, {1, 1, 2, 2}) > 0.5);        // ties never make it more significant
-  CHECK(!enough(4, 4) && !enough(9, 4) && enough(10, 0.1) && enough(7, 20) && !enough(6, 20) && enough(1, 31) && !enough(4, 29));
+  CHECK(enough(4, 3) && !enough(3, 4) && !enough(9, 2.9) && enough(10, 0.1) && enough(1, 31) && !enough(3, 29));
+  CHECK(enough(4, 3, 10) && !enough(4, 3, 4) && !enough(9, 9, 4) && enough(10, 9, 4));  // until the comparison can be decided
+  CHECK(smallest_p(4, 10) < kAlpha && smallest_p(4, 9) >= kAlpha && enough(6, 3, 7) && !enough(5, 3, 7));
 }
 
 static void repeat_auto() {
@@ -262,6 +268,32 @@ static void repeat_auto() {
   x.command = {"false"};
   x.repeat = 0;
   CHECK(collect(db, x, Budget::cli())["repeat"] == 1);  // a failing program is not repeated
+}
+
+// Hot functions come from one more run that is not timed; a single run is executed once.
+static void sampling_is_separate() {
+  Db db(temp_db());
+  const std::string log = temp_db() + ".log";
+  auto runs = [&](int repeat, std::vector<std::string> only, const std::string& then) {
+    std::filesystem::remove(log);
+    CollectArgs c;
+    c.command = {"sh", "-c", "echo x >> " + log + then};
+    c.repeat = repeat;
+    c.only = std::move(only);
+    const json j = collect(db, c, Budget::cli());
+    Stmt s = db.prepare("SELECT json_extract(conditions, '$.sampling'), json_extract(conditions, '$.repeat') FROM runs WHERE id=?1");
+    s.bind(1, j["run"].get<int64_t>());
+    s.step();
+    std::ifstream in(log);
+    const auto lines = std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n');
+    return std::tuple{lines, s.text(0), s.i64(1), j["summary"].dump().find("timed while sampling") != std::string::npos};
+  };
+  using T = std::tuple<std::ptrdiff_t, std::string, int64_t, bool>;
+  CHECK(runs(3, {}, "") == (T{4, "separate", 3, false}));
+  CHECK(runs(1, {}, "") == (T{1, "timed", 1, true}));
+  CHECK(runs(3, {"cpu", "memory"}, "") == (T{3, "off", 3, false}));
+  CHECK(runs(3, {"profile"}, "") == (T{4, "separate", 3, false}));
+  CHECK(runs(0, {}, "; exit 3") == (T{1, "separate", 1, false}));  // a failing program is not run again
 }
 
 // A name that ranks nothing is refused, with the names that do.
@@ -459,6 +491,7 @@ int main() {
       {"attribution_and_headline", attribution_and_headline},
       {"statistics", statistics},
       {"repeat_auto", repeat_auto},
+      {"sampling_is_separate", sampling_is_separate},
       {"sort_names", sort_names},
       {"formatting_and_budget", formatting_and_budget},
       {"collect_explicit_unknowns", collect_explicit_unknowns},

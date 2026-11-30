@@ -88,10 +88,10 @@ inline Evidence compare(const std::vector<double>& a, const std::vector<double>&
   return e;
 }
 
-// --repeat auto: 10 repetitions. At least 7, the fewest with which p < 0.002 is possible, when they exceed 20 s; never
-// longer than 30 s in all, so a command slower than about 4 s ends with too few to tell and says so.
-inline bool enough(std::size_t n, double seconds) {
-  return n >= 10 || (n >= 7 && seconds >= 20) || seconds >= 30;
+// --repeat auto: 10 repetitions, or 4 and more once they exceed 3 s and p < 0.002 is possible against the run to compare with
+// (`other` values, 0 = none): 4 against 10 is the least. Never longer than 30 s, so slow commands can end with too few to tell.
+inline bool enough(std::size_t n, double seconds, std::size_t other = 0) {
+  return n >= 10 || seconds >= 30 || (n >= 4 && seconds >= 3 && (other == 0 || smallest_p(other, n) < kAlpha));
 }
 
 }  // namespace wz

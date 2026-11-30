@@ -55,6 +55,11 @@ json context_diff(const Db& db, int64_t a, int64_t b) {
     if (ra[1].value(k, json()) != rb[1].value(k, json())) out.push_back(std::string("env.") + k + " differs");
   for (const char* k : {"interval_ms", "collectors"})
     if (ra[2].value(k, json()) != rb[2].value(k, json())) out.push_back(std::string("conditions.") + k + " differs");
+  auto sampling = [](const json& c) {  // runs before 0.4.0 were timed while sampling
+    const bool on = c.contains("collectors") && c["collectors"].is_object() && c["collectors"].value("profile", false);
+    return c.value("sampling", std::string(on ? "timed" : "off"));
+  };
+  if (sampling(ra[2]) != sampling(rb[2])) out.push_back("conditions.sampling differs: one was timed while sampling hot functions");
   return out;
 }
 
