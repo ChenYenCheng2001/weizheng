@@ -1,6 +1,6 @@
 # Benchmarks
 
-One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 (Ubuntu 24.04, GCC 13) on the same machine. Every run of a round is included.
+One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 (Ubuntu 24.04, GCC 13) on the same machine. Every run of a round is included. Plans written before the runs, analysis scripts and the rows of the runs (without transcripts) are in [validation/agent](validation/agent/README.md); which rounds count is listed there.
 
 ## Agents with and without wz
 

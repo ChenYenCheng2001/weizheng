@@ -15,5 +15,6 @@ Transcripts are not published.
 | 13 | fixed plan; invalid, the control's memory command could hang | no |
 | 14 | fixed plan, control repaired; no test against hyperfine holds | yes |
 | 15 | fixed plan, a larger task; no test holds, not even against no rules | yes |
+| 16 | fixed plan, three real projects | not run; its pilot was stopped (host out of memory) and is discarded |
 
 The pilot of a round is in `results-round*-pilot.csv` and is never analysed.
