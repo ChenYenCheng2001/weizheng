@@ -59,7 +59,7 @@ one() {  # task arm trial
   if command -v cygpath >/dev/null; then runner=("$py" -I -B "$(native "$here/jobrun.py")" "${MEM_MB:-4096}" 1200 "$(native "$ws/.job")" --); fi
   start=$(date +%s)
   (cd "$ws" && env "${clean[@]}" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 PATH="$path" \
-    "${runner[@]}" claude -p "$(cat "$here/tasks/$task/prompt.md")" \
+    "${runner[@]}" claude -p "$(cat "$here/tasks/$task/${PROMPT:-prompt}.md")" \
     --model "$model" --output-format stream-json --verbose --max-turns 50 --permission-mode acceptEdits \
     --setting-sources project --settings "$settings" --strict-mcp-config --mcp-config "$(native "$ws/.mcp.json")" \
     --allowedTools "${tools[@]}" --disallowedTools WebFetch WebSearch Task Agent "Bash(claude:*)" \

@@ -136,4 +136,5 @@ def main():
               (claims[family] or "nothing") if valid else "nothing: the round is invalid")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,8 @@
 # Round 16: plan, fixed before any run (2026-12-01)
 
+**Withdrawn on 2026-12-01, not run.** Its pilot was stopped at 8 of 9 runs (a program that an agent had built used 8 GB) and discarded; no outcome was read.
+Round 17 replaces it; the plan below is left as it was.
+
 **Why.** Rounds 1 to 15 used tasks written by wz's side. Round 15 found no difference on a larger one. This uses code from three real
 projects that others wrote and that others made faster. The judge does not use wz.
 
