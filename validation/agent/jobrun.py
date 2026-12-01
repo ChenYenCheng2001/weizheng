@@ -2,6 +2,7 @@
 """Run one command in a Windows job object: a memory limit for the whole tree, a timeout, and nothing left afterwards.
 
   jobrun.py MEMORY_MB TIMEOUT_S REPORT -- COMMAND...     exit code of the command; 124 on timeout
+Each process may use half of MEMORY_MB, so that one program that grows without end fails alone and does not take the agent with it.
 REPORT gets one line: peak_mb, processes still alive when the command ended (they are stopped), timed_out.
 Written after the pilot of round 16, in which a program an agent had built used 8 GB, and stopping the harness left the tree running.
 The job is closed, and so stopped, when this process dies for any reason. Standard library only."""
@@ -53,8 +54,9 @@ def main():
     job = k32.CreateJobObjectW(None, None)
     check(job, "CreateJobObject")
     limit = Extended()
-    limit.Basic.LimitFlags = 0x2000 | 0x200  # kill on close, job memory
+    limit.Basic.LimitFlags = 0x2000 | 0x200 | 0x100  # kill on close, job memory, process memory
     limit.JobMemoryLimit = int(memory * 1024 * 1024)
+    limit.ProcessMemoryLimit = limit.JobMemoryLimit // 2
     check(k32.SetInformationJobObject(job, 9, ctypes.byref(limit), ctypes.sizeof(limit)), "SetInformationJobObject")
     p = subprocess.Popen(command, stdin=subprocess.DEVNULL, creationflags=0x4)  # suspended, so that no child escapes the job
     check(k32.AssignProcessToJobObject(job, int(p._handle)), "AssignProcessToJobObject")

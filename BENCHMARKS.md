@@ -6,6 +6,20 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 **Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. `pipeline` (round 15 only): seven files, 220 lines, at least 4× faster, byte-identical output, the prompt names no file. All three are by wz's side. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
 
+### Shared temporary folders: a fault of the agent rounds, found on 2026-12-01
+
+Every run has its own workspace, but agents also write to `/tmp`, which Git Bash keeps for all runs of a host. So a run can meet what an earlier run left there, and the runs of a round are not fully independent. Runs of 20 that named a temporary file or folder that an earlier run of the round had named, from the transcripts ([outside.py](validation/agent/outside.py)):
+
+| | no rules | hyperfine | wz |
+|---|---|---|---|
+| round 12 `hotspot` | 18 | 18 | 15 |
+| round 12 `matmul` | 11 | 15 | 19 |
+| round 14 `hotspot` | - | 18 | 11 |
+| round 14 `matmul` | - | 14 | 18 |
+| round 15 `pipeline` | 16 | 11 | 17 |
+
+Most are a copy of the original under an obvious name (`/tmp/scan_orig.cpp`), which the run writes before it reads it. Text rules listed the reads of temporary files that a run had not written itself in these 260 runs, and each was looked at: none shows a solution of another run. Four runs lost a call or more to a leftover: two without rules (a folder where the file should go), one with hyperfine (a stray source file, of which it read 20 lines: timing code of another run) and one with wz (a stray source file). The rules can miss a read. The judge does not use these folders. The effect on cost is not known; no result is changed. Rounds 1 to 11 and 13 were not examined. From round 17 on every run has temporary folders of its own.
+
 ### Round 15: valid, on a larger task no difference holds, not even against no rules
 
 Windows, Haiku, 60 of 60 runs, [plan](validation/agent/PREREG-round15.md) and analysis fixed before the first run, the same v0.4.0 candidate and the same hyperfine arm as round 14, on `pipeline`. Agents without rules also had hyperfine and `peakmem` on `PATH`. One pilot run per arm, discarded as declared. The rows are in [results-round15.csv](validation/agent/results-round15.csv).

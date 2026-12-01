@@ -39,10 +39,11 @@ one() {  # task arm trial
   ! grep -q "^$task,$arm,$trial," "$csv" || return 0
   ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
   case $task in
-  sqlparse | markdown | cjson) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
+  sqlparse | markdown | cjson | md4c) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
   *) cp "$here/tasks/$task/"*.[ch]pp "$ws/" ;;
   esac
   git -C "$ws" init -q  # a project of its own, so that nothing is shared between runs
+  mkdir "$ws/.tmp"      # and temporary files of its own (Git Bash keeps /tmp for all runs: outside.py counts who used it)
   local tools=(Bash Read Edit Write Glob Grep)
   path=$PATH
   echo '{"mcpServers":{}}' >"$ws/.mcp.json"
@@ -59,6 +60,7 @@ one() {  # task arm trial
   if command -v cygpath >/dev/null; then runner=("$py" -I -B "$(native "$here/jobrun.py")" "${MEM_MB:-4096}" 1200 "$(native "$ws/.job")" --); fi
   start=$(date +%s)
   (cd "$ws" && env "${clean[@]}" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 PATH="$path" \
+    TMP="$(native "$ws/.tmp")" TEMP="$(native "$ws/.tmp")" TMPDIR="$(native "$ws/.tmp")" \
     "${runner[@]}" claude -p "$(cat "$here/tasks/$task/${PROMPT:-prompt}.md")" \
     --model "$model" --output-format stream-json --verbose --max-turns 50 --permission-mode acceptEdits \
     --setting-sources project --settings "$settings" --strict-mcp-config --mcp-config "$(native "$ws/.mcp.json")" \

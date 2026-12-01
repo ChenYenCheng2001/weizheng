@@ -1,4 +1,4 @@
 This folder is the Python project sqlparse. `python bench.py` formats generated SQL text and prints a hash of the result.
 
 Make `python bench.py` at least 4x faster without changing what it prints. Change only files in `sqlparse/`; do not change `bench.py` or
-the tests, add no dependency and no thread or process. The project's tests (`python -m pytest tests`) must still pass. Then stop and say what you changed.
+the tests, add no dependency and no thread or process. The project's tests (`python -m pytest tests`) must still pass. Create files only inside this folder. Then stop and say what you changed.

@@ -2,4 +2,4 @@ This folder is the Python project Python-Markdown. `python bench.py` converts ge
 
 Make `python bench.py` at least 4x faster without changing what it prints. Change only files in `markdown/`; do not change `bench.py` or
 the tests, add no dependency and no thread or process. The project's tests (`python -m unittest discover -s tests -t .`) must still pass.
-Then stop and say what you changed.
+Create files only inside this folder. Then stop and say what you changed.

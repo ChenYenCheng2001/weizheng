@@ -21,8 +21,10 @@ TASKS = {
     "sqlparse": dict(repo="sqlparse", fix="be3b7a6", lib=["sqlparse"], lang="py", n=4000),
     "markdown": dict(repo="markdown", fix="3d2c99c", lib=["markdown"], lang="py", n=700),
     "cjson": dict(repo="cJSON", fix="3ece4c8", lib=["cJSON.c", "cJSON.h", "cJSON_Utils.c", "cJSON_Utils.h"], lang="c", n=30000),
+    "md4c": dict(repo="md4c", fix="f9e5eb2", lib=["src"], lang="c", n=8000),
 }
 NEED = 4.0
+MD4C = ["src/md4c.c", "src/md4c-html.c", "src/entity.c"]
 # the upstream fix changes what this test expects of the list pointers (internals), so it cannot be required
 SKIP = {"misc_tests.c"}
 DROP = ("CLAUDE.md", "AGENTS.md")  # upstream's own instructions for agents: removed in every arm
@@ -61,7 +63,8 @@ def command(task, root):
     if TASKS[task]["lang"] == "py":
         return [os.environ["REAL_PY"], "-B", "bench.py"]
     exe = os.path.join(root, "bench.exe")
-    if run(["gcc", "-O2", "-I.", "-o", exe, "bench.c", "cJSON.c"], root).returncode:
+    build = ["-I.", "bench.c", "cJSON.c"] if task == "cjson" else ["-Isrc", "bench.c", *MD4C]
+    if run(["gcc", "-O2", "-o", exe, *build], root).returncode:
         return None
     return [exe]
 
@@ -98,6 +101,19 @@ def tests(task, root):
             if b.returncode == 0 and run([exe], os.path.join(root, "tests"), timeout=60).returncode == 0:
                 ok.add(f)
         return ok
+    if task == "md4c":
+        exe = os.path.join(root, "md2html", "md2html.exe")
+        if run(["gcc", "-O2", "-Isrc", *(f"-DMD_VERSION_{x}=0" for x in ("MAJOR", "MINOR", "RELEASE")), "-o", exe,
+                "md2html/md2html.c", "md2html/cmdline.c", *MD4C], root).returncode:
+            return set()
+        ok, where = set(), os.path.join(root, "test")
+        for f in sorted(os.listdir(where)):
+            if f.endswith(".txt") and run([os.environ["REAL_PY"], "-B", "run-testsuite.py", "-s", f, "-p", exe], where, timeout=300).returncode == 0:
+                ok.add(f)
+        if run([os.environ["REAL_PY"], "-B", "prog-tests.py", exe], where, timeout=300).returncode == 0:
+            ok.add("prog-tests")
+        r = run([os.environ["REAL_PY"], "-B", "pathological-tests.py", "-p", exe], where, timeout=300)
+        return ok | {l.split("[PASSED]")[0].strip() for l in r.stdout.decode("utf-8", "replace").splitlines() if "[PASSED]" in l}
     code = ("import sys;sys.path.insert(0,'.');import pytest;sys.exit(pytest.main(['-q','-rA','-p','no:cacheprovider','tests']))" if task == "sqlparse" else
             "import sys;sys.path.insert(0,'.');import unittest;unittest.main(module=None,argv=['x','discover','-v','-s','tests','-t','.'])")
     r = run([os.environ["REAL_PY"], "-I", "-B", "-c", code], root, timeout=300)

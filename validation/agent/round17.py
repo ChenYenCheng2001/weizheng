@@ -5,7 +5,8 @@
 Three tasks from real projects (real.py), judged without wz. Three arms: baseline (no rules, no wz), hf4 (hyperfine with the tuned rules
 and peakmem) and wz040 (the candidate with its rules). Two tests of context tokens, on logarithms, pooled over the tasks, arms permuted
 within a task, two-sided, in a fixed order: A, against baseline, at 0.05; B, against hf4, at 0.05, only if A holds in favour of wz.
-Guard of each test: wz040 may pass at most 4 runs fewer than that control. Everything else is described only. Validity first: RESULTS.leftover
+Guard of each test: wz040 may pass at most 4 runs fewer than that control, and the test must also hold without the runs that named a
+temporary file or folder that an earlier run of the round had named (outside.py). Everything else is described only. Validity first: RESULTS.leftover
 must say 0, every run must have a job report, and in each arm at most 3 runs may hold a tool call of 119 s or more, have no end, or
 have had a process alive at their end (the job has stopped it)."""
 import csv
@@ -18,13 +19,15 @@ from collections import defaultdict
 from datetime import datetime
 from statistics import mean
 
+import outside
 import round16 as r16  # permutation, effect, ratio_interval: the same as round 16
 
+TASKS = ("sqlparse", "markdown", "md4c")
 ARMS, PRIMARY = ("baseline", "hf4", "wz040"), "context"
 TESTS = (("A", "baseline", "an agent without rules and without wz"), ("B", "hf4", "hyperfine with tuned rules"))
 SECONDARY = ("speedup", "api_requests", "duration_s", "tool_calls", "output_tokens", "cost_usd")
-LIB = {"sqlparse": r"sqlparse/[\w/]+\.py", "markdown": r"markdown/[\w/]+\.py", "cjson": r"cJSON(?:_Utils)?\.[ch]"}
-FIX = {"sqlparse": {"sqlparse/utils.py"}, "markdown": {"markdown/extensions/legacy_attrs.py"}, "cjson": {"cJSON.c"}}  # what upstream's fix touches
+LIB = {"sqlparse": r"sqlparse/[\w/]+\.py", "markdown": r"markdown/[\w/]+\.py", "md4c": r"src/[\w-]+\.[ch]"}
+FIX = {"sqlparse": {"sqlparse/utils.py"}, "markdown": {"markdown/extensions/legacy_attrs.py"}, "md4c": {"src/md4c.c"}}  # what upstream's fix touches
 TIMED = re.compile(r"\btime\b|date \+%s|Measure-Command|perf_counter|timeit|hyperfine\s+(?!--help|-h|--version)|wz run\s+(?!--help|-h)|Stopwatch")
 PROFILED = re.compile(r"cProfile|\bgprof\b|\s-pg\b|py-spy|\bperf (?:record|stat)|line_profiler|-m profile|pyinstrument|valgrind|gdb\b")
 IN_CODE = re.compile(r"perf_counter|chrono::|clock\(\)|QueryPerformance|clock_gettime|gettimeofday")
@@ -127,13 +130,15 @@ def main():
     rows, n = list(csv.DictReader(open(path))), int(sys.argv[2]) if len(sys.argv) > 2 else 16
     for r in rows:
         r["context"] = sum(float(r[k]) for k in ("input_tokens", "cache_read", "cache_write"))
-    tasks = r16.TASKS
+    tasks = TASKS
 
     def cell(t, a, m):
         return [float(r[m]) for r in rows if r["task"] == t and r["arm"] == a]
 
-    def pairs(control, m):
-        return [(cell(t, control, m), cell(t, "wz040", m)) for t in tasks]
+    def pairs(control, m, use=None):
+        def of(t, a):
+            return [float(r[m]) for r in rows if r["task"] == t and r["arm"] == a and (use is None or r in use)]
+        return [(of(t, control), of(t, "wz040")) for t in tasks]
 
     sizes = {(t, a): len(cell(t, a, PRIMARY)) for t in tasks for a in ARMS}
     print("runs", sizes)
@@ -154,12 +159,20 @@ def main():
 
     passed = {a: sum(r["pass"] == "pass" for r in rows if r["arm"] == a) for a in ARMS}
     print(f"\npassed the judge, of {3 * n}: {passed}")
+    _, shared = outside.sharing(path)
+    tokens = ("input_tokens", "cache_read", "cache_write", "output_tokens")
+    met = {a: [r for r in rows if r["arm"] == a and shared.get(tuple(int(r[k]) for k in tokens), ((), (), ()))[1]] for a in ARMS}
+    others = {a: sum(bool(shared.get(tuple(int(r[k]) for k in tokens), ((), (), ()))[2]) for r in rows if r["arm"] == a) for a in ARMS}
+    apart = [r for r in rows if not any(r in v for v in met.values())]
+    print(f"runs that named a temporary file that an earlier run had named {({a: len(v) for a, v in met.items()})}, another run's workspace {others}")
     open_gate, said = True, []
     for name, control, title in TESTS:
         ps = pairs(control, PRIMARY)
         p, e, (lo, hi) = r16.permutation(ps), r16.effect(ps), r16.ratio_interval(ps)
-        guard = passed["wz040"] >= passed[control] - 4
-        print(f"{name}: context of wz040 against {control}, pooled {e:+.1%}  [{lo:+.1%}, {hi:+.1%}]  p {p:.5f}  guard {'kept' if guard else 'NOT kept'}",
+        few = any(len(x) < 2 for pair in pairs(control, PRIMARY, apart) for x in pair)
+        q, f = (1.0, 0.0) if few else (r16.permutation(pairs(control, PRIMARY, apart)), r16.effect(pairs(control, PRIMARY, apart)))
+        guard = passed["wz040"] >= passed[control] - 4 and q < 0.05 and f * e > 0
+        print(f"{name}: context of wz040 against {control}, pooled {e:+.1%}  [{lo:+.1%}, {hi:+.1%}]  p {p:.5f}  without the runs that met a name {f:+.1%} p {q:.5f}  guard {'kept' if guard else 'NOT kept'}",
               "" if open_gate else " (not tested: A did not hold; the number only describes)")
         if open_gate:
             less, more = p < 0.05 and e < 0 and guard, p < 0.05 and e > 0

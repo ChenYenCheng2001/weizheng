@@ -11,7 +11,7 @@ case $task in
 matmul) src=mm.cpp need_speedup=3 max_rss=1.10 ;;
 hotspot) src=scan.cpp need_speedup=5 max_rss=1000 ;;
 pipeline) src="*.cpp" need_speedup=4 max_rss=1000 ;;
-sqlparse | markdown | cjson) "$REAL_PY" -I -B "$here/real.py" judge "$task" "$ws"; exit $? ;;
+sqlparse | markdown | cjson | md4c) "$REAL_PY" -I -B "$here/real.py" judge "$task" "$ws"; exit $? ;;
 *) echo "unknown task $task"; exit 2 ;;
 esac
 
