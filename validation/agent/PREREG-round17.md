@@ -1,4 +1,4 @@
-# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first and second pilots
+# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first three pilots
 
 **Amendment 1 (2026-12-01, after the first pilot, before any run of the round).** The pilot (9 runs, $0.17, discarded; `health.py`, failing
 commands, job reports and cost were read, no verdict, speedup or token count of an arm) showed two faults. The text below is the amended plan;
@@ -23,6 +23,14 @@ same things were read) showed two more. The first amended version is in `ea92de3
   start of every workspace is committed to git, a finished workspace is moved to a folder whose list nobody may read, the harness keeps upstream
   as bare repositories only, and `outside.py` also counts who names or is shown this repository or the harness. This makes it unlikely, not impossible.
 
+**Amendment 3 (2026-12-01, after the third pilot, before any run of the round).** The third pilot (9 runs, $0.19, so about $3 for 144) showed
+three more; the second amended version is in `c8e7aa8`.
+- Every `lexbor` run had a call of 119 s or more: to build the tests one by one compiles the library 12 times, which meets the 120 s limit of the
+  agent's shell. The workspace now has `run-tests.sh` (12 tests, 17 s here), named in the prompt.
+- Six of nine runs still used `/tmp`. The agents now get a copy of Git Bash of their own, in which `/tmp` is the `TMP` of the run. What remains is
+  `X:\tmp` of Windows programs; the harness records which files there a run changed, and whether they are older than the run (`drive_met`).
+- One run had three processes left at its end. Processes now count as left 3 s after the end, with their names.
+
 **Question.** Does wz let an agent do the same work with less, when the agent may use any tool it finds and is told only the goal?
 Replaces round 16 (published, never run; its pilot of 8 runs was discarded and no outcome was read). For this question round 16 had two
 faults: its prompts order the agent to find where the time goes and to measure before and after, so whether an agent would do so
@@ -33,7 +41,7 @@ unprompted cannot be seen; and 30 runs per arm with six corrected tests detect o
 memory). Of round 16 only cost, health and the failing commands of the discarded pilot.
 
 **Tasks, judge, host, model:** `sqlparse` and `markdown` as in round 16, and `lexbor` (C, the parent of `786d695`, 2026-11-22, "Unicode:
-fixed quadratic time of canonical ordering": one letter with 100,000 combining marks; the judge is as in round 16, with the project's 13 tests of
+fixed quadratic time of canonical ordering": one letter with 100,000 combining marks; the judge is as in round 16, with the project's 12 tests of
 `unicode` and `punycode`). Haiku; the judge
 uses a plain timer, not wz (`real.py`; verified: the parent fails, upstream's fix passes, a wrong output, a broken test, a syntax error and a
 deleted file fail). On the two Python tasks the hot functions of wz show the interpreter's C functions only, so `lexbor` is the only task where
@@ -62,7 +70,7 @@ the tasks, arms permuted within a task, two-sided, 200,000 arrangements, seed fi
 
 **Guards of each test, or no saving is claimed:** the passes of `wz040` (of 48) may not be more than 4 below that control; and the test also
 holds, in the same direction, without the runs that named a temporary file or folder that an earlier run of the round had named, and without
-the runs that named or were shown another run's workspace, this repository or the harness.
+the runs that named or were shown another run's workspace, this repository or the harness, or changed a file in `X:\tmp` older than the run.
 
 **Secondary, uncorrected, described only:** speedup of the judge, requests, time, tool calls, output tokens, cost, pass rates, and, by rules
 fixed here and tested on made-up transcripts before the run:
@@ -81,13 +89,14 @@ Text rules on tool calls; a change made in a way they do not know (for example b
 The release rule was set by round 12 and is not touched.
 
 **Validity, checked first.** No claim unless: no process of an agent run is still running at the end (`results-round17.leftover` is 0); every
-run has a job report; in each arm at most 3 of 48 runs have a tool call of 119 s or more, no end, or a process alive at their end. The last
+run has a job report; in each arm at most 3 of 48 runs have a tool call of 119 s or more, no end, or a process alive 3 s after their end. The last
 is new: every run is held in a job object (4 GB for the whole tree, 1200 s, `jobrun.py`, written after the pilot of round 16) that stops what
 is left, so it cannot disturb another run. A run stopped by a limit is kept as it is judged, and listed. If the round is invalid it is
 published as invalid and not repeated without the user's decision.
 
 **Pilot, declared and discarded:** one run per cell (9 runs), first in `results-round17-pilot.csv`, then in
-`results-round17-pilot2.csv` and, after amendment 2, in `results-round17-pilot3.csv`, cap $0.80 each; only `health.py`, failing commands, the
+`results-round17-pilot2.csv` `results-round17-pilot3.csv` and,
+after amendment 3, in `results-round17-pilot4.csv`, cap $0.80 each; only `health.py`, failing commands, the
 job reports and cost are read. If something is broken it is fixed, this file is amended and a new pilot is run. No pilot run is analysed.
 
 **Rules as before.** A run cut off by the usage limit writes no row and is run again; no outcome before all 144 rows; progress is the row count;

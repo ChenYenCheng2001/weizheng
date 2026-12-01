@@ -56,6 +56,8 @@ def export(task, commit, dest):
         if os.path.lexists(os.path.join(dest, name)):
             os.remove(os.path.join(dest, name))
     shutil.copy(os.path.join(HERE, "tasks", task, "bench." + ("py" if t["lang"] == "py" else "c")), dest)
+    if task == "lexbor":
+        shutil.copy(os.path.join(HERE, "tasks", task, "run-tests.sh"), dest)
     if task == "markdown":  # short extension names need the package's entry points; nothing is installed
         eggs = os.path.join(dest, "Markdown.egg-info")
         os.makedirs(eggs)

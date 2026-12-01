@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Did the runs of a round share files? Text rules on tool calls, no model; written on 2026-12-01 after the pilot of round 17.
 
-  outside.py RESULTS.csv...     per task and arm: runs that named a folder outside their workspace, runs that named a file or folder there
+  outside.py [--own-tmp] RESULTS.csv...     per task and arm: runs that named a folder outside their workspace, runs that named a file or folder there
                                 that an earlier run of the round had named too, and runs that named or were shown another run's workspace
                                 or anything of this repository or of the harness
 Git Bash keeps one /tmp for all runs of a host, and `/tmp/x` in a Windows program is X:\\tmp\\x of the current drive, so runs can meet what an
-earlier run left behind. A name used twice does not mean that anything was read; a file that a program reads by itself is not seen."""
+earlier run left behind (--own-tmp: Git Bash had a /tmp per run, so only the second kind counts). A name used twice does not mean that anything was read; a file that a program reads by itself is not seen."""
 import csv
 import glob
 import json
@@ -59,11 +59,13 @@ def audit(path):
     return start, usage, outside, others
 
 
-def sharing(path):
+def sharing(path, own_tmp=False):
     """per row of RESULTS.csv, by its token counts: (outside names, names an earlier run of the round had used, other workspaces)"""
     rows = {tuple(int(r[k]) for k in ("input_tokens", "cache_read", "cache_write", "output_tokens")): r for r in csv.DictReader(open(path))}
     out, seen = {}, set()
     for start, usage, outside, others in sorted((audit(f) for f in glob.glob(re.sub(r"\.csv$", "", path) + ".transcripts/*.jsonl")), key=lambda x: x[0]):
+        if own_tmp:
+            outside = {x for x in outside if not x.startswith("/tmp/")}
         if usage in rows:
             out[usage] = (outside, outside & seen, others)
         seen |= outside
@@ -72,8 +74,9 @@ def sharing(path):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    for path in sys.argv[1:]:
-        rows, out = sharing(path)
+    own_tmp = "--own-tmp" in sys.argv
+    for path in (x for x in sys.argv[1:] if not x.startswith("--")):
+        rows, out = sharing(path, own_tmp)
         total, used, again, others, count = Counter(), Counter(), Counter(), Counter(), Counter()
         for usage, (a, b, c) in out.items():
             key = rows[usage]["task"], rows[usage]["arm"]

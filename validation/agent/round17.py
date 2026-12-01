@@ -8,7 +8,7 @@ within a task, two-sided, in a fixed order: A, against baseline, at 0.05; B, aga
 Guard of each test: wz040 may pass at most 4 runs fewer than that control, and the test must also hold without the runs that named a
 temporary file or folder that an earlier run of the round had named, or another run's workspace, this repository or the harness (outside.py). Everything else is described only. Validity first: RESULTS.leftover
 must say 0, every run must have a job report, and in each arm at most 3 runs may hold a tool call of 119 s or more, have no end, or
-have had a process alive at their end (the job has stopped it)."""
+have had a process alive 3 s after their end (the job has stopped it)."""
 import csv
 import glob
 import json
@@ -159,12 +159,13 @@ def main():
 
     passed = {a: sum(r["pass"] == "pass" for r in rows if r["arm"] == a) for a in ARMS}
     print(f"\npassed the judge, of {3 * n}: {passed}")
-    _, shared = outside.sharing(path)
+    _, shared = outside.sharing(path, own_tmp=True)
     tokens = ("input_tokens", "cache_read", "cache_write", "output_tokens")
     met = {a: [r for r in rows if r["arm"] == a and shared.get(tuple(int(r[k]) for k in tokens), ((), (), ()))[1]] for a in ARMS}
     others = {a: sum(bool(shared.get(tuple(int(r[k]) for k in tokens), ((), (), ()))[2]) for r in rows if r["arm"] == a) for a in ARMS}
-    apart = [r for r in rows if not any(shared.get(tuple(int(r[k]) for k in tokens), ((), (), ()))[1:3])]
-    print(f"runs that named a temporary file that an earlier run had named {({a: len(v) for a, v in met.items()})}, another run's workspace {others}")
+    drive = {a: [r for r in rows if r["arm"] == a and j.get((r["task"], a, r["trial"]), {}).get("drive_met", "0") != "0"] for a in ARMS}
+    apart = [r for r in rows if r not in drive[r["arm"]] and not any(shared.get(tuple(int(r[k]) for k in tokens), ((), (), ()))[1:3])]
+    print(f"runs that named a temporary file that an earlier run had named {({a: len(v) for a, v in met.items()})}, another run's workspace {others}, changed older files in X:/tmp {({a: len(v) for a, v in drive.items()})}")
     open_gate, said = True, []
     for name, control, title in TESTS:
         ps = pairs(control, PRIMARY)

@@ -60,19 +60,32 @@ one() {  # task arm trial
     echo '{"mcpServers":{"wz":{"command":"wz","args":["mcp"]}}}' >"$ws/.mcp.json"
     tools+=(mcp__wz__collect mcp__wz__query mcp__wz__diff)
   fi
+  local shell=(LANG="${LANG:-}")
+  if [[ -n ${GIT_ISO:-} ]]; then  # a copy of Git Bash that only agents use: without other programs of it running, its /tmp is the TMP of the run
+    local part parts kept=
+    IFS=: read -ra parts <<<"$path"
+    for part in "${parts[@]}"; do case $part in /usr/* | /bin | /mingw64/* | "/c/Program Files/Git/"*) ;; *) kept+=:$part ;; esac; done
+    path=$GIT_ISO/mingw64/bin:$GIT_ISO/usr/bin:$GIT_ISO/bin$kept
+    shell=(CLAUDE_CODE_GIT_BASH_PATH="$(cygpath -w "$GIT_ISO/bin/bash.exe")")
+  fi
   # on Windows a job object limits the memory of the whole tree and leaves nothing behind (jobrun.py)
   local runner=(timeout 1200)
   if command -v cygpath >/dev/null; then runner=("$py" -I -B "$(native "$here/jobrun.py")" "${MEM_MB:-4096}" 1200 "$(native "$ws/.job")" --); fi
   start=$(date +%s)
   (cd "$ws" && env "${clean[@]}" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 PATH="$path" \
-    TMP="$(native "$ws/.tmp")" TEMP="$(native "$ws/.tmp")" TMPDIR="$(native "$ws/.tmp")" \
+    TMP="$(native "$ws/.tmp")" TEMP="$(native "$ws/.tmp")" TMPDIR="$(native "$ws/.tmp")" "${shell[@]}" \
     "${runner[@]}" claude -p "$(cat "$here/tasks/$task/${PROMPT:-prompt}.md")" \
     --model "$model" --output-format stream-json --verbose --max-turns 50 --permission-mode acceptEdits \
     --setting-sources project --settings "$settings" --strict-mcp-config --mcp-config "$(native "$ws/.mcp.json")" \
     --allowedTools "${tools[@]}" --disallowedTools WebFetch WebSearch Task Agent "Bash(claude:*)" \
     >"$ws/.transcript.jsonl" 2>"$ws/.stderr" </dev/null) || true
   dur=$(($(date +%s) - start))
-  [[ ! -f $ws/.job ]] || echo "$task,$arm,$trial,$(<"$ws/.job")" >>"${csv%.csv}.jobs"
+  if [[ -f $ws/.job ]]; then  # with the files the run changed in X:\tmp (the /tmp of Windows programs), and how many of their folders are older than the run
+    local changed met=0 name
+    changed=$(find /d/tmp /c/tmp -mindepth 1 -newermt "@$start" 2>/dev/null | cut -d/ -f1-4 | sort -u)
+    for name in $changed; do if (($(stat -c %W "$name") < start)); then met=$((met + 1)); fi; done
+    echo "$task,$arm,$trial,$(<"$ws/.job") drive_tmp $(wc -w <<<"$changed") drive_met $met" >>"${csv%.csv}.jobs"
+  fi
   cp "$ws/.transcript.jsonl" "$archive/$task-$arm-${ws##*.}.jsonl"
   read -r usage requests <<<"$("$py" "$here/transcript.py" "$(native "$ws/.transcript.jsonl")" | tr -d '\r')"
   # A run cut off by the usage limit is not a result: no row, and the round stops here.
