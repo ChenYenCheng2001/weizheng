@@ -1,4 +1,4 @@
-# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first three pilots
+# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first four pilots
 
 **Amendment 1 (2026-12-01, after the first pilot, before any run of the round).** The pilot (9 runs, $0.17, discarded; `health.py`, failing
 commands, job reports and cost were read, no verdict, speedup or token count of an arm) showed two faults. The text below is the amended plan;
@@ -30,6 +30,11 @@ three more; the second amended version is in `c8e7aa8`.
 - Six of nine runs still used `/tmp`. The agents now get a copy of Git Bash of their own, in which `/tmp` is the `TMP` of the run. What remains is
   `X:\tmp` of Windows programs; the harness records which files there a run changed, and whether they are older than the run (`drive_met`).
 - One run had three processes left at its end. Processes now count as left 3 s after the end, with their names.
+
+**Amendment 4 (2026-12-01, after the fourth pilot, before any run of the round).** The fourth pilot (9 runs, $0.18, about $2.9 for 144) had no
+process left, no call of 119 s or more, no shared temporary file and no run without an end. One run wrote a file beside its workspace, in the folder
+that all workspaces had in common. Every workspace now has a parent folder of its own, and changes in the common folder are counted with
+`drive_met`. A fifth pilot of three runs (`markdown`, one per arm, `results-round17-pilot5.csv`) only checks that this works; then the round starts.
 
 **Question.** Does wz let an agent do the same work with less, when the agent may use any tool it finds and is told only the goal?
 Replaces round 16 (published, never run; its pilot of 8 runs was discarded and no outcome was read). For this question round 16 had two
@@ -70,7 +75,7 @@ the tasks, arms permuted within a task, two-sided, 200,000 arrangements, seed fi
 
 **Guards of each test, or no saving is claimed:** the passes of `wz040` (of 48) may not be more than 4 below that control; and the test also
 holds, in the same direction, without the runs that named a temporary file or folder that an earlier run of the round had named, and without
-the runs that named or were shown another run's workspace, this repository or the harness, or changed a file in `X:\tmp` older than the run.
+the runs that named or were shown another run's workspace, this repository or the harness, or changed a file in `X:\tmp` or in the common folder that is older than the run.
 
 **Secondary, uncorrected, described only:** speedup of the judge, requests, time, tool calls, output tokens, cost, pass rates, and, by rules
 fixed here and tested on made-up transcripts before the run:
@@ -96,7 +101,7 @@ published as invalid and not repeated without the user's decision.
 
 **Pilot, declared and discarded:** one run per cell (9 runs), first in `results-round17-pilot.csv`, then in
 `results-round17-pilot2.csv` `results-round17-pilot3.csv` and,
-after amendment 3, in `results-round17-pilot4.csv`, cap $0.80 each; only `health.py`, failing commands, the
+after amendment 3, in `results-round17-pilot4.csv`, cap $0.80 each, and the three runs of amendment 4; only `health.py`, failing commands, the
 job reports and cost are read. If something is broken it is fixed, this file is amended and a new pilot is run. No pilot run is analysed.
 
 **Rules as before.** A run cut off by the usage limit writes no row and is run again; no outcome before all 144 rows; progress is the row count;

@@ -37,7 +37,9 @@ one() {  # task arm trial
   local task=$1 arm=${2%%=*} own=$prefix trial=$3 ws path start dur verdict pass speedup rss usage requests
   [[ $2 != *=* ]] || own=$(cd "${2#*=}" && pwd)
   ! grep -q "^$task,$arm,$trial," "$csv" || return 0
-  ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
+  local box=$WORK_DIR
+  [[ -z ${DONE_DIR:-} ]] || box=$(mktemp -d "$WORK_DIR/box.XXXXXX")  # a parent folder of its own, as some agents write beside the workspace
+  ws=$(mktemp -d "$box/wz-agent-$task-$arm.XXXXXX")
   case $task in
   sqlparse | markdown | cjson | md4c | lexbor) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
   *) cp "$here/tasks/$task/"*.[ch]pp "$ws/" ;;
@@ -80,9 +82,10 @@ one() {  # task arm trial
     --allowedTools "${tools[@]}" --disallowedTools WebFetch WebSearch Task Agent "Bash(claude:*)" \
     >"$ws/.transcript.jsonl" 2>"$ws/.stderr" </dev/null) || true
   dur=$(($(date +%s) - start))
-  if [[ -f $ws/.job ]]; then  # with the files the run changed in X:\tmp (the /tmp of Windows programs), and how many of their folders are older than the run
+  if [[ -f $ws/.job ]]; then  # with the files the run changed in X:\tmp (the /tmp of Windows programs) or in WORK_DIR itself, and how many of them are older than the run
     local changed met=0 name
-    changed=$(find /d/tmp /c/tmp -mindepth 1 -newermt "@$start" 2>/dev/null | cut -d/ -f1-4 | sort -u)
+    changed=$({ find /d/tmp /c/tmp -mindepth 1 -newermt "@$start" 2>/dev/null | cut -d/ -f1-4
+      find "$WORK_DIR" -mindepth 1 -maxdepth 1 -newermt "@$start" ! -path "$box" ! -path "${DONE_DIR:-none}" 2>/dev/null; } | sort -u)
     for name in $changed; do if (($(stat -c %W "$name") < start)); then met=$((met + 1)); fi; done
     echo "$task,$arm,$trial,$(<"$ws/.job") drive_tmp $(wc -w <<<"$changed") drive_met $met" >>"${csv%.csv}.jobs"
   fi
@@ -99,7 +102,7 @@ one() {  # task arm trial
   echo "$task,$arm,$trial,$pass,$speedup,$rss,$usage,$dur,$requests" >>"$csv"
   echo "$task/$arm #$trial: $verdict | $usage | $requests requests | ${dur}s | $ws"
   # DONE_DIR: a folder whose list nobody may read (icacls /deny USER:(RD)), so that no later run finds this one
-  if [[ -n ${DONE_DIR:-} ]]; then mv "$ws" "$DONE_DIR/" || { sleep 5; mv "$ws" "$DONE_DIR/" || echo "$ws was not moved"; }; fi
+  if [[ -n ${DONE_DIR:-} ]]; then mv "$box" "$DONE_DIR/" || { sleep 5; mv "$box" "$DONE_DIR/" || echo "$ws was not moved"; }; fi
 }
 
 for trial in $(seq "$trials"); do
