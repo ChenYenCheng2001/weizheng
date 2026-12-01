@@ -1,5 +1,6 @@
 // Portable workloads with a known answer for native_fidelity.py (wz-bench is Linux-only).
 //   native_workload cpu THREADS MS | mem MB MS | io MB FILE | spawn CHILDREN MS | hot MS | threads N MS | idle MS
+//   native_workload outside MODE ARGS...    (runs the mode in a child outside the job, where the job allows it; exit 4 = not possible)
 //   native_workload gpu MB MS    (D3D11 buffers copied back and forth; exit 3 = no hardware GPU)
 
 #ifdef _WIN32
@@ -112,6 +113,16 @@ int main(int argc, char** argv) {
         if (std::system(cmd.c_str()) != 0) std::exit(1);
       });
     for (auto& t : v) t.join();
+#ifdef _WIN32
+  } else if (mode == "outside") {
+    std::string cmd = "\"" + std::string(argv[0]) + "\"";
+    for (int i = 2; i < argc; ++i) cmd += std::string(" ") + argv[i];
+    STARTUPINFOA start{};
+    start.cb = sizeof start;
+    PROCESS_INFORMATION child{};
+    if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &start, &child)) return 4;
+    WaitForSingleObject(child.hProcess, INFINITE);
+#endif
   } else if (mode == "hot") {
     const auto end = Clock::now() + std::chrono::milliseconds(number(2));
     while (Clock::now() < end) {

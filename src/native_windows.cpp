@@ -33,9 +33,16 @@ double seconds(FILETIME time) {
 // Samples on its own thread, so that a slow sample never delays noticing the target's exit.
 class Sampler {
  public:
-  Sampler(JobObserver& observer, int64_t t0, int64_t interval_ns)
-      : thread_([this, &observer, t0, interval_ns] {
+  Sampler(JobObserver& observer, RunProcesses& processes, int64_t t0, int64_t interval_ns)
+      : thread_([this, &observer, &processes, t0, interval_ns] {
           std::unique_lock lock(mutex_);
+          // The first processes outside the job, so that a run shorter than one interval is seen too.
+          for (const int64_t early : {int64_t{20'000'000}, int64_t{50'000'000}}) {
+            const auto wait = std::chrono::nanoseconds(early - (mono_ns() - t0));
+            if (early >= interval_ns) break;
+            if (stop_.wait_for(lock, std::max(wait, std::chrono::nanoseconds(0)), [this] { return stopped_; })) return;
+            processes.scan();
+          }
           for (auto next = std::chrono::nanoseconds(interval_ns);; next += std::chrono::nanoseconds(interval_ns)) {
             const auto wait = next - std::chrono::nanoseconds(mono_ns() - t0);
             if (stop_.wait_for(lock, std::max(wait, std::chrono::nanoseconds(0)), [this] { return stopped_; })) return;
@@ -89,6 +96,9 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
   if (!job.value) return fail(GetLastError());
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+#ifdef WZ_TEST_BREAKAWAY  // a test stands in for the packaged programs that Windows starts outside the job
+  limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+#endif
   if (!SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
     return fail(GetLastError());
 
@@ -127,16 +137,18 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
     return fail(code);
   }
   // Destroyed before the job: the profiler has to let go of every thread first.
+  std::optional<RunProcesses> processes;
   std::optional<JobObserver> observer;
   std::optional<ThreadProfiler> profiler;
   if (observe) {
-    observer.emplace(job.value, child.dwProcessId, *observe);
-    if (!observe->collector_on || observe->collector_on("profile")) profiler.emplace(job.value);
+    processes.emplace(job.value, child.dwProcessId);
+    observer.emplace(job.value, child.dwProcessId, *observe, *processes);
+    if (!observe->collector_on || observe->collector_on("profile")) profiler.emplace(*processes);
   }
   out.started_ns = mono_ns();
   if (ResumeThread(thread.value) == static_cast<DWORD>(-1)) return fail(GetLastError());
   std::optional<Sampler> sampler;
-  if (observer) sampler.emplace(*observer, out.started_ns, observe->interval_ns);
+  if (observer) sampler.emplace(*observer, *processes, out.started_ns, observe->interval_ns);
   auto sample_memory = [&] {
     PROCESS_MEMORY_COUNTERS memory{};
     if (GetProcessMemoryInfo(process.value, &memory, sizeof(memory)) && memory.PeakWorkingSetSize > 0)
@@ -150,6 +162,7 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
     if (g_interrupted || (timeout_s > 0 && static_cast<double>(mono_ns() - out.started_ns) / 1e9 >= timeout_s)) {
       out.status = g_interrupted ? "interrupted" : "timeout";
       if (!TerminateJobObject(job.value, 124)) return fail(GetLastError());
+      if (processes) processes->terminate_outside();
       if (WaitForSingleObject(process.value, INFINITE) != WAIT_OBJECT_0) return fail(GetLastError());
       break;
     }

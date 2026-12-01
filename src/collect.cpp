@@ -421,6 +421,7 @@ struct Rep {
   std::optional<int> exit_code, term_signal;
   int64_t t0 = 0, wall_ns = 0;
   std::string stdout_tail, stderr_tail, error;
+  std::vector<std::string> notes;
   Digest out_digest, err_digest, out_compared, err_compared;  // compared: without the text --ignore-output matches
 };
 
@@ -702,6 +703,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   rep.t0 = result.started_ns;
   rep.wall_ns = result.wall_ns;
   rep.error = result.error;
+  rep.notes = result.notes;
   rep.stdout_tail = tail_of(stdout_path, b.max_tail_bytes);
   rep.stderr_tail = tail_of(stderr_path, b.max_tail_bytes);
   digest_output(rep, a, stdout_path, stderr_path);
@@ -995,6 +997,9 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
       notes.push_back(why_no_profile + "; it is not timed");
     }
   }
+  for (const Rep& r : reps)
+    for (const auto& n : r.notes)
+      if (std::find(notes.begin(), notes.end(), n) == notes.end()) notes.push_back(n);
   const std::string error = last.error;
   const auto exit_code = last.exit_code;
   const auto term_signal = last.term_signal;

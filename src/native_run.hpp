@@ -22,6 +22,7 @@ struct NativeExit {
   std::optional<double> user_s, system_s, peak_rss_bytes;
   int64_t started_ns = 0, wall_ns = 0;
   std::string error;
+  std::vector<std::string> notes;
   Output out;  // further observations (Windows)
 };
 
