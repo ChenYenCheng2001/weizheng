@@ -14,6 +14,6 @@ Transcripts are not published.
 | 12 | fixed plan, control arm; release rule met | yes |
 | 13 | fixed plan; invalid, the control's memory command could hang | no |
 | 14 | fixed plan, control repaired; no test against hyperfine holds | yes |
-| 15 | fixed plan, a larger task | running; data follows when all rows exist |
+| 15 | fixed plan, a larger task; no test holds, not even against no rules | yes |
 
 The pilot of a round is in `results-round*-pilot.csv` and is never analysed.

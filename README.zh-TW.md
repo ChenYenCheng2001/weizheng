@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 
 ## 有用嗎？
 
-同一個 agent（Claude Code，Haiku）、同樣的優化任務：
+同一個 agent（Claude Code，Haiku），同樣兩個小的單檔優化題目：
 
 | | 沒有 | 有 `wz` | |
 |---|---|---|---|
@@ -47,6 +47,8 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 | API 請求，`hotspot` | 7.5 | 4.7 | **−38%** |
 | 耗時，`matmul` | 107 秒 | 49 秒 | **−54%** |
 | 耗時，`hotspot` | 45 秒 | 28 秒 | **−39%** |
+
+**在較大的題目（7 個檔案、220 行）上，看不出節省。** [第 15 輪（英文）](BENCHMARKS.md)各 20 次：有 `wz` 的 Agent 比沒有規則的少用 14% context、15% 請求、12% 時間；對「有配合規則的 hyperfine」則是 13%、10%，時間反而多 5%。六項差異在校正後沒有一項成立。
 
 **其中很多很可能不是 `wz` 獨有的。** 另一種 Agent 用 hyperfine、一個小的記憶體工具，以及配合它們的規則，需要的資源差不多（[第 14 輪，英文](BENCHMARKS.md)，各 20 次）：有 `wz` 時 context 與請求少 12–14%，時間看不出差異，六項差異在校正後沒有一項成立。很大一部分的節省，看起來來自「教 Agent 怎麼量」；`wz` 一次安裝就帶來這些，並內建記憶體、熱點函式和輸出比對。
 

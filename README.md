@@ -37,7 +37,7 @@ From then on it measures with `wz`. The installer does not touch your agent's fi
 
 ## Does it help?
 
-The same agent (Claude Code, Haiku) on the same optimization tasks:
+The same agent (Claude Code, Haiku) on two small, single-file optimization tasks:
 
 | | without | with `wz` | |
 |---|---|---|---|
@@ -47,6 +47,8 @@ The same agent (Claude Code, Haiku) on the same optimization tasks:
 | API requests, `hotspot` | 7.5 | 4.7 | **−38%** |
 | Wall time, `matmul` | 107 s | 49 s | **−54%** |
 | Wall time, `hotspot` | 45 s | 28 s | **−39%** |
+
+**On a larger task (7 files, 220 lines) no saving is shown.** In [round 15](BENCHMARKS.md), 20 runs each, agents with `wz` used 14% less context, 15% fewer requests and 12% less time than agents without rules; against hyperfine with fitted rules it was 13%, 10% and 5% *more* time. None of the six differences holds after correction.
 
 **Much of this is probably not special to `wz`.** An agent with hyperfine, a small memory helper and rules fitted to them needed about the same ([round 14](BENCHMARKS.md), 20 runs each): context and requests were 12–14% lower with `wz`, no difference in time is shown, and none of the six differences holds after correction. Much of the saving seems to come from telling an agent how to measure; `wz` brings that in one install, with memory, hot functions and output comparison built in.
 

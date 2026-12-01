@@ -14,7 +14,10 @@ pipeline) src="*.cpp" need_speedup=4 max_rss=1000 ;;
 *) echo "unknown task $task"; exit 2 ;;
 esac
 
+# $src is unquoted on purpose: it may be a glob (several files).
+# shellcheck disable=SC2086
 g++ -O2 -o "$tmp/orig" "$here/tasks/$task/"$src
+# shellcheck disable=SC2086
 g++ -O2 -o "$tmp/new" "$ws/"$src || { echo "fail build"; exit 1; }
 
 measure() {  # median wall and peak RSS of 3 runs

@@ -37,7 +37,7 @@ Desde entonces mide con `wz`. El instalador no toca los archivos de tu agente. S
 
 ## ¿Sirve de algo?
 
-El mismo agente (Claude Code, Haiku) en las mismas tareas de optimización:
+El mismo agente (Claude Code, Haiku) en dos tareas pequeñas de optimización de un solo archivo:
 
 | | sin `wz` | con `wz` | |
 |---|---|---|---|
@@ -47,6 +47,8 @@ El mismo agente (Claude Code, Haiku) en las mismas tareas de optimización:
 | Peticiones a la API, `hotspot` | 7,5 | 4,7 | **−38%** |
 | Tiempo total, `matmul` | 107 s | 49 s | **−54%** |
 | Tiempo total, `hotspot` | 45 s | 28 s | **−39%** |
+
+**En una tarea mayor (7 archivos, 220 líneas) no se muestra ahorro.** En la [ronda 15 (en inglés)](BENCHMARKS.md), 20 ejecuciones por brazo, los agentes con `wz` usaron un 14% menos de contexto, un 15% menos de peticiones y un 12% menos de tiempo que sin reglas; frente a hyperfine con reglas a medida, un 13% y un 10% menos, y un 5% más de tiempo. Ninguna de las seis diferencias se sostiene tras la corrección.
 
 **Mucho de esto probablemente no es propio de `wz`.** Un agente con hyperfine, una pequeña utilidad de memoria y reglas hechas para ellos necesitó casi lo mismo ([ronda 14, en inglés](BENCHMARKS.md), 20 ejecuciones por brazo): con `wz` el contexto y las peticiones fueron un 12–14% menores, no se aprecia diferencia de tiempo y ninguna de las seis diferencias se sostiene tras la corrección. Gran parte del ahorro parece venir de decirle al agente cómo medir; `wz` lo trae en una sola instalación, con memoria, funciones calientes y comparación de salidas incluidas.
 

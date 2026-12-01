@@ -4,7 +4,30 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 ## Agents with and without wz
 
-**Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
+**Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. `pipeline` (round 15 only): seven files, 220 lines, at least 4× faster, byte-identical output, the prompt names no file. All three are by wz's side. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
+
+### Round 15: valid, on a larger task no difference holds, not even against no rules
+
+Windows, Haiku, 60 of 60 runs, [plan](validation/agent/PREREG-round15.md) and analysis fixed before the first run, the same v0.4.0 candidate and the same hyperfine arm as round 14, on `pipeline`. Agents without rules also had hyperfine and `peakmem` on `PATH`. One pilot run per arm, discarded as declared. The rows are in [results-round15.csv](validation/agent/results-round15.csv).
+
+**Valid:** no process was left running, no run has a tool call of 60 s or more or lacks an end. Passed the judge and right on every hidden input (10 sizes): all 60.
+
+| Mean of 20 | control | wz | wz vs control | 95% bootstrap interval | p | p × 6 |
+|---|---|---|---|---|---|---|
+| **no rules:** context tokens | 275,846 | 236,821 | −14% | −27% to +1% | 0.067 | 0.40 |
+| API requests | 11.35 | 9.7 | −15% | −25% to −3% | 0.020 | 0.12 |
+| wall time | 100.6 s | 88.9 s | −12% | −23% to +1% | 0.081 | 0.48 |
+| **hyperfine, tuned rules:** context tokens | 272,648 | 236,821 | −13% | −27% to +3% | 0.12 | 0.71 |
+| API requests | 10.8 | 9.7 | −10% | −21% to +3% | 0.14 | 0.85 |
+| wall time | 84.3 s | 88.9 s | +5% | −9% to +21% | 0.49 | 1 |
+
+**No test holds after Bonferroni, so no claim is made.** The savings of round 12 (−37% to −54% against no rules, on two single-file tasks) do not show here: the intervals allow anything from about none to about a quarter. Against hyperfine, wall time leans the other way.
+
+- **Secondary, uncorrected:** cost $0.0108, $0.0109 and $0.0098 (no rules, hyperfine, wz); tool calls 13.1, 11.9 and 11.0; output tokens 9,017, 8,490 and 7,866; speedups 14.0, 10.9 and 13.3 (wz against hyperfine p = 0.050); peak memory ratio 1.118, 1.075 and 1.117 (hyperfine lower, p = 0.014).
+- **Stated speedups within 30% of the judge:** 14, 17 and 20 of 20. The judge measures with wz, as the wz agents do, so this is agreement with the judge, not accuracy.
+- **Checking less, again:** agents ran the program on other inputs in 20, 12 and 15 of 20 runs, 2.4, 0.7 and 1.2 times per run.
+- **7 of 20 wz runs read `wz --help`.**
+- **Limits:** one task by wz's side, synthetic, one slow place; one model (Haiku), one host, Windows; still not a real project; n = 20 was not chosen for differences this small.
 
 ### Round 14: valid, wz is not shown to need less than hyperfine with rules tuned for it
 
