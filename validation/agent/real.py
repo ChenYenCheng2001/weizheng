@@ -22,9 +22,19 @@ TASKS = {
     "markdown": dict(repo="markdown", fix="3d2c99c", lib=["markdown"], lang="py", n=700),
     "cjson": dict(repo="cJSON", fix="3ece4c8", lib=["cJSON.c", "cJSON.h", "cJSON_Utils.c", "cJSON_Utils.h"], lang="c", n=30000),
     "md4c": dict(repo="md4c", fix="f9e5eb2", lib=["src"], lang="c", n=8000),
+    "lexbor": dict(repo="lexbor", fix="786d695", lib=["source"], lang="c", n=50000),
 }
 NEED = 4.0
 MD4C = ["src/md4c.c", "src/md4c-html.c", "src/entity.c"]
+LEXBOR = ["-DLEXBOR_STATIC", "-Isource"]
+
+
+def lexbor_files(root):
+    """what the build command of the prompt names, with its wildcards"""
+    out = []
+    for d in ("core", "encoding", "punycode", "unicode", "ports/windows_nt/lexbor/core"):
+        out += [f"source/lexbor/{d}/{f}" for f in sorted(os.listdir(os.path.join(root, "source", "lexbor", d))) if f.endswith(".c")]
+    return out
 # the upstream fix changes what this test expects of the list pointers (internals), so it cannot be required
 SKIP = {"misc_tests.c"}
 DROP = ("CLAUDE.md", "AGENTS.md")  # upstream's own instructions for agents: removed in every arm
@@ -63,7 +73,7 @@ def command(task, root):
     if TASKS[task]["lang"] == "py":
         return [os.environ["REAL_PY"], "-B", "bench.py"]
     exe = os.path.join(root, "bench.exe")
-    build = ["-I.", "bench.c", "cJSON.c"] if task == "cjson" else ["-Isrc", "bench.c", *MD4C]
+    build = {"cjson": ["-I.", "bench.c", "cJSON.c"], "md4c": ["-Isrc", "bench.c", *MD4C]}.get(task) or [*LEXBOR, "bench.c", *lexbor_files(root)]
     if run(["gcc", "-O2", "-o", exe, *build], root).returncode:
         return None
     return [exe]
@@ -100,6 +110,21 @@ def tests(task, root):
                     break
             if b.returncode == 0 and run([exe], os.path.join(root, "tests"), timeout=60).returncode == 0:
                 ok.add(f)
+        return ok
+    if task == "lexbor":
+        ok, all_o = set(), os.path.join(root, "all.o")
+        if run(["gcc", "-O2", "-w", *LEXBOR, "-r", "-o", all_o, *lexbor_files(root)], root, timeout=300).returncode:
+            return set()
+        for d in ("unicode", "punycode"):
+            where = os.path.join(root, "test", "lexbor", d)
+            for f in sorted(os.listdir(where)):
+                if not f.endswith(".c"):
+                    continue
+                exe = os.path.join(root, f"t_{d}_{f[:-2]}.exe")
+                b = run(["gcc", "-O1", "-w", *LEXBOR, "-Itest", "-Iutils", f"-Itest/lexbor/{d}", "-o", exe, f"test/lexbor/{d}/{f}",
+                         "test/unit/test.c", "test/unit/kv.c", "test/unit/kv_rules.c", "test/unit/kv_state.c", all_o], root, timeout=300)
+                if b.returncode == 0 and run([exe], root, timeout=120).returncode == 0:
+                    ok.add(f"{d}/{f}")
         return ok
     if task == "md4c":
         exe = os.path.join(root, "md2html", "md2html.exe")

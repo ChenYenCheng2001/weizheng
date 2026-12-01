@@ -39,11 +39,16 @@ one() {  # task arm trial
   ! grep -q "^$task,$arm,$trial," "$csv" || return 0
   ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
   case $task in
-  sqlparse | markdown | cjson | md4c) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
+  sqlparse | markdown | cjson | md4c | lexbor) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
   *) cp "$here/tasks/$task/"*.[ch]pp "$ws/" ;;
   esac
   git -C "$ws" init -q  # a project of its own, so that nothing is shared between runs
   mkdir "$ws/.tmp"      # and temporary files of its own (Git Bash keeps /tmp for all runs: outside.py counts who used it)
+  if [[ -n ${DONE_DIR:-} ]]; then  # the start is committed, so that no agent has to look for the original elsewhere
+    printf '%s\n' .tmp/ .mcp.json .transcript.jsonl .stderr .job CLAUDE.md .wz/ >>"$ws/.git/info/exclude"
+    git -C "$ws" add -A 2>/dev/null
+    git -C "$ws" -c user.name=task -c user.email=task@localhost commit -qm start
+  fi
   local tools=(Bash Read Edit Write Glob Grep)
   path=$PATH
   echo '{"mcpServers":{}}' >"$ws/.mcp.json"
@@ -80,6 +85,8 @@ one() {  # task arm trial
   read -r pass speedup rss _ <<<"$verdict"
   echo "$task,$arm,$trial,$pass,$speedup,$rss,$usage,$dur,$requests" >>"$csv"
   echo "$task/$arm #$trial: $verdict | $usage | $requests requests | ${dur}s | $ws"
+  # DONE_DIR: a folder whose list nobody may read (icacls /deny USER:(RD)), so that no later run finds this one
+  if [[ -n ${DONE_DIR:-} ]]; then mv "$ws" "$DONE_DIR/" || { sleep 5; mv "$ws" "$DONE_DIR/" || echo "$ws was not moved"; }; fi
 }
 
 for trial in $(seq "$trials"); do

@@ -18,7 +18,7 @@ Every run has its own workspace, but agents also write to `/tmp`, which Git Bash
 | round 14 `matmul` | - | 14 | 18 |
 | round 15 `pipeline` | 16 | 11 | 17 |
 
-Most are a copy of the original under an obvious name (`/tmp/scan_orig.cpp`), which the run writes before it reads it. Text rules listed the reads of temporary files that a run had not written itself in these 260 runs, and each was looked at: none shows a solution of another run. Four runs lost a call or more to a leftover: two without rules (a folder where the file should go), one with hyperfine (a stray source file, of which it read 20 lines: timing code of another run) and one with wz (a stray source file). The rules can miss a read. The judge does not use these folders. The effect on cost is not known; no result is changed. Rounds 1 to 11 and 13 were not examined. From round 17 on every run has temporary folders of its own.
+Most are a copy of the original under an obvious name (`/tmp/scan_orig.cpp`), which the run writes before it reads it. Text rules listed the reads of temporary files that a run had not written itself in these 260 runs, and each was looked at: none shows a solution of another run. Four runs lost a call or more to a leftover: two without rules (a folder where the file should go), one with hyperfine (a stray source file, of which it read 20 lines: timing code of another run) and one with wz (a stray source file). The rules can miss a read. The judge does not use these folders. The effect on cost is not known; no result is changed. Rounds 1 to 11 and 13 were not examined. From round 17 on every run has temporary folders of its own and finished workspaces are out of sight.
 
 ### Round 15: valid, on a larger task no difference holds, not even against no rules
 

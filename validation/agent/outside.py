@@ -3,6 +3,7 @@
 
   outside.py RESULTS.csv...     per task and arm: runs that named a folder outside their workspace, runs that named a file or folder there
                                 that an earlier run of the round had named too, and runs that named or were shown another run's workspace
+                                or anything of this repository or of the harness
 Git Bash keeps one /tmp for all runs of a host, and `/tmp/x` in a Windows program is X:\\tmp\\x of the current drive, so runs can meet what an
 earlier run left behind. A name used twice does not mean that anything was read; a file that a program reads by itself is not seen."""
 import csv
@@ -15,6 +16,7 @@ from collections import Counter
 
 WORKSPACE = re.compile(r"wz-agent-[a-z0-9]+-[\w]+\.(\w{6})")
 TEMP = r"(?:/tmp|/[a-z]/tmp|[A-Za-z]:[\\/]+tmp|/c/Users/[^/\s\"']+/AppData/Local/Temp|[Cc]:[\\/]+Users[\\/]+[^\\/\s\"']+[\\/]+AppData[\\/]+Local[\\/]+Temp)"
+HARNESS = re.compile(r"projects[\\/]+wz[\\/]|scratchpad[\\/]+(?:r13|cand|md4ctry|hidden)|wz-agent-runs[\\/]+(?:hidden|done)")  # this repository, and where the upstream sources of the tasks were kept
 OUTSIDE = re.compile(r"(?<![\w.])" + TEMP + r"[\\/]+([\w.+-]+)")
 
 
@@ -52,6 +54,7 @@ def audit(path):
                 text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict))
             else:
                 continue
+            others |= {"harness" for _ in HARNESS.finditer(text)}
             others |= {w.group(0) for w in WORKSPACE.finditer(text) if w.group(1) != me}
     return start, usage, outside, others
 

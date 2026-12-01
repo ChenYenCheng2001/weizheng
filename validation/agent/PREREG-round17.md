@@ -1,4 +1,4 @@
-# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first pilot
+# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first and second pilots
 
 **Amendment 1 (2026-12-01, after the first pilot, before any run of the round).** The pilot (9 runs, $0.17, discarded; `health.py`, failing
 commands, job reports and cost were read, no verdict, speedup or token count of an arm) showed two faults. The text below is the amended plan;
@@ -12,6 +12,17 @@ the first version is in `c4e0f7e`.
   runs that named a file that an earlier run had named. Git Bash still keeps one `/tmp`.
 - A single process may use 2 GB (the whole tree 4 GB), so that a program that grows without end fails alone.
 
+**Amendment 2 (2026-12-01, after the second pilot, before any run of the round).** The second pilot (8 of 9 runs, $0.86, its cap, discarded; the
+same things were read) showed two more. The first amended version is in `ea92de3`.
+- **`md4c` is replaced by `lexbor`.** The two `md4c` runs cost $0.55 and $0.22 (the source is one file of 7,500 lines), the six others $0.015
+  on average, so 144 runs would cost about $20, above the cap. `lexbor` is the newest commit whose title names quadratic, cubic or exponential
+  time among about 90 small C and C++ projects that were searched for this (by title only, no result of any agent run; most have none), with an
+  effect of at least 4x on this host. One other, `tomlc17` `b305fa2`, was tried and had no such effect here.
+- **A run used another run's workspace.** A `md4c` run of `hf4` did not have the original any more, searched the whole disk for it, and took the
+  changed copy of an earlier run for it; the search also listed the copy of upstream's fix in the folder of the harness (no call opened it). Now the
+  start of every workspace is committed to git, a finished workspace is moved to a folder whose list nobody may read, the harness keeps upstream
+  as bare repositories only, and `outside.py` also counts who names or is shown this repository or the harness. This makes it unlikely, not impossible.
+
 **Question.** Does wz let an agent do the same work with less, when the agent may use any tool it finds and is told only the goal?
 Replaces round 16 (published, never run; its pilot of 8 runs was discarded and no outcome was read). For this question round 16 had two
 faults: its prompts order the agent to find where the time goes and to measure before and after, so whether an agent would do so
@@ -21,10 +32,11 @@ unprompted cannot be seen; and 30 runs per arm with six corrected tests detect o
 (on `pipeline`, agents without rules put timers in the code, changed the right file first as often as the others, and never reported
 memory). Of round 16 only cost, health and the failing commands of the discarded pilot.
 
-**Tasks, judge, host, model:** `sqlparse` and `markdown` as in round 16, and `md4c` (C, the parent of `f9e5eb2`, 2026-10-19, "Fix O(n^2) in an
-autolink tail": 8,000 repetitions of one piece of Markdown; the judge is as in round 16, with all test suites of the project). Haiku; the judge
+**Tasks, judge, host, model:** `sqlparse` and `markdown` as in round 16, and `lexbor` (C, the parent of `786d695`, 2026-11-22, "Unicode:
+fixed quadratic time of canonical ordering": one letter with 100,000 combining marks; the judge is as in round 16, with the project's 13 tests of
+`unicode` and `punycode`). Haiku; the judge
 uses a plain timer, not wz (`real.py`; verified: the parent fails, upstream's fix passes, a wrong output, a broken test, a syntax error and a
-deleted file fail). On the two Python tasks the hot functions of wz show the interpreter's C functions only, so `md4c` is the only task where
+deleted file fail). On the two Python tasks the hot functions of wz show the interpreter's C functions only, so `lexbor` is the only task where
 they can name the slow code.
 
 **Prompt (`goal.md`, same in every arm).** The prompt of round 16 with its last sentence, "Find where the time actually goes before changing
@@ -38,7 +50,7 @@ changed." It names no slow file and no way to measure. "At least 4x" stays, beca
 The rules of `hf4` and `wz040` tell the agent to measure: that is part of what is tested. `baseline` against the other two shows what a tool
 with rules brings; `hf4` against `wz040` separates wz from "any rules and tool".
 
-**Design.** 16 per cell, 48 per arm, **144 runs**, cap $9 (the first pilot cost $0.019 a run, so about $2.7). If the new pilot says more than
+**Design.** 16 per cell, 48 per arm, **144 runs**, cap $9 (the sqlparse and markdown runs cost $0.015 each). If the third pilot says more than
 $9 for 144 runs, the round does not start without the user. Power of test A, from the spread of round 15 resampled (4,000 draws): a
 true saving of 15% is found in 88% of rounds, 10% in 54%; if the spread on real projects is 1.5 times as large, 54% and 27%. A test that does
 not hold is therefore not evidence of no difference below about 15%.
@@ -49,14 +61,15 @@ the tasks, arms permuted within a task, two-sided, 200,000 arrangements, seed fi
 - **B:** `wz040` against `hf4`, p < 0.05, tested only if A holds in favour of wz. If A does not hold, B is printed as description only.
 
 **Guards of each test, or no saving is claimed:** the passes of `wz040` (of 48) may not be more than 4 below that control; and the test also
-holds, in the same direction, without the runs that named a temporary file or folder that an earlier run of the round had named.
+holds, in the same direction, without the runs that named a temporary file or folder that an earlier run of the round had named, and without
+the runs that named or were shown another run's workspace, this repository or the harness.
 
 **Secondary, uncorrected, described only:** speedup of the judge, requests, time, tool calls, output tokens, cost, pass rates, and, by rules
 fixed here and tested on made-up transcripts before the run:
 - initiative: a timed run of the program before the first change of a library file;
 - completeness: function-level time read before the first change; memory named in the final answer;
 - misattribution: the first change of a library file touches no file that upstream's fix touches (`sqlparse/utils.py`,
-  `markdown/extensions/legacy_attrs.py`, `src/md4c.c`; in md4c nearly all code is in that file, so it says little there). A different but valid place counts too, so it is an indicator, not an error count;
+  `markdown/extensions/legacy_attrs.py`, `source/lexbor/unicode/unicode.c`). A different but valid place counts too, so it is an indicator, not an error count;
 - an edit of a library file taken back later in the run.
 Text rules on tool calls; a change made in a way they do not know (for example by a script file) is missed.
 
@@ -73,8 +86,8 @@ is new: every run is held in a job object (4 GB for the whole tree, 1200 s, `job
 is left, so it cannot disturb another run. A run stopped by a limit is kept as it is judged, and listed. If the round is invalid it is
 published as invalid and not repeated without the user's decision.
 
-**Pilot, declared and discarded:** one run per cell (9 runs), first in `results-round17-pilot.csv`, after this amendment
-in `results-round17-pilot2.csv`, cap $0.80 each; only `health.py`, failing commands, the
+**Pilot, declared and discarded:** one run per cell (9 runs), first in `results-round17-pilot.csv`, then in
+`results-round17-pilot2.csv` and, after amendment 2, in `results-round17-pilot3.csv`, cap $0.80 each; only `health.py`, failing commands, the
 job reports and cost are read. If something is broken it is fixed, this file is amended and a new pilot is run. No pilot run is analysed.
 
 **Rules as before.** A run cut off by the usage limit writes no row and is run again; no outcome before all 144 rows; progress is the row count;
