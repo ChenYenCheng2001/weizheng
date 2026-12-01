@@ -38,12 +38,16 @@ one() {  # task arm trial
   [[ $2 != *=* ]] || own=$(cd "${2#*=}" && pwd)
   ! grep -q "^$task,$arm,$trial," "$csv" || return 0
   ws=$(mktemp -d "$WORK_DIR/wz-agent-$task-$arm.XXXXXX")
-  cp "$here/tasks/$task/"*.[ch]pp "$ws/"
+  case $task in
+  sqlparse | markdown | cjson) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
+  *) cp "$here/tasks/$task/"*.[ch]pp "$ws/" ;;
+  esac
   git -C "$ws" init -q  # a project of its own, so that nothing is shared between runs
   local tools=(Bash Read Edit Write Glob Grep)
   path=$PATH
   echo '{"mcpServers":{}}' >"$ws/.mcp.json"
   if [[ $arm != baseline ]]; then path=$own/bin:$PATH; fi
+  if [[ -n ${REAL_PY:-} ]]; then path=$(cygpath -u "$(dirname "$REAL_PY")"):$path; fi  # a Python with pytest for the projects, the same in every arm
   if [[ $2 == *=* ]]; then cp "$own/agent/wz.md" "$ws/CLAUDE.md"; fi
   if [[ $arm == wzrun ]]; then cp "$here/../../agent/wz.md" "$ws/CLAUDE.md"; fi
   if [[ $arm == wz ]]; then
