@@ -37,7 +37,7 @@ From then on it measures with `wz`. The installer does not touch your agent's fi
 
 ## Does it help?
 
-**On real projects, no saving is shown.** In [round 17](BENCHMARKS.md), planned before its first run, Claude Code (Haiku) was told only the goal, with no word about measuring, on slow code in three open-source projects (sqlparse, Python-Markdown, lexbor), 144 runs. With `wz` it used 5% less context than without rules and without `wz` (95% interval −20% to +11%, p = 0.57); by project +3%, +21% and −31%. Every run, with or without `wz`, passed an independent check, reached about the same speedup, and timed the program before its first change: the agent measured without being told to. Memory was named in the report in 44 of 48 runs with `wz`, 1 of 48 without rules, and 47 of 48 with hyperfine and rules.
+**On real projects, no saving is shown.** In [round 17](BENCHMARKS.md), planned before its first run, Claude Code (Haiku) was told only the goal, with no word about measuring, on slow code in three open-source projects (sqlparse, Python-Markdown, lexbor), 144 runs. With `wz` it used 5% less context than without rules and without `wz` (95% interval −20% to +11%, p = 0.57); by project +3%, +21% and −31%. Every run, with or without `wz`, passed an independent check, reached about the same speedup, and timed the program before its first change: the agent measured without being told to. Found afterwards: on the two Python projects `wz`, and the memory helper of the hyperfine agents, had measured only the launcher of Python, so the memory these agents reported there is wrong (see the known fault below).
 
 On two small, single-file tasks, where the prompt orders the agent to measure, there is one:
 
@@ -58,7 +58,7 @@ Part of the time is **checking less**: agents ran the program on other inputs in
 
 Means of 20 runs, v0.4.0, Windows. Without `wz` means no rules, with hyperfine installed. The plan was fixed before the first run, every difference in the table has p < 0.05 after Holm correction (`hotspot` wall time rests partly on two long runs), and every run passed an independent check. `matmul` got 11.0× without `wz` and 9.0× with it (p = 0.15); over rounds 9–12, 11× or more came in 13 of 47 runs without `wz` and 6 of 66 with it (post hoc, p = 0.012), so part of the time saved may be optimization not done. Two small tasks, one model, one machine: [method and limits](BENCHMARKS.md).
 
-- **Accurate:** checked against programs with known answers on every commit.
+- **Accurate:** checked against programs with known answers on every commit. **Known fault on Windows:** Microsoft Store Python started by another program (a venv, `sh -c`, `py`) runs outside what `wz` observes. Time and output are right; CPU time, memory and hot functions are those of the launcher, without a `?` ([details](BENCHMARKS.md)). Other Pythons, and `wz run -- python` without a venv, are not affected.
 - **Overhead on Windows:** under 1% on a computation that uses little memory; on a memory-bound one, sampling changed the time by up to +15% and −29% ([details](BENCHMARKS.md#overhead)). `--only cpu,memory` does not sample.
 - **Honest:** what it could not measure is marked `?` with the reason, never zero.
 

@@ -37,7 +37,7 @@ Desde entonces mide con `wz`. El instalador no toca los archivos de tu agente. S
 
 ## ¿Sirve de algo?
 
-**En proyectos reales no se muestra ahorro.** En la [ronda 17 (en inglés)](BENCHMARKS.md), planificada antes de la primera ejecución, Claude Code (Haiku) recibió solo el objetivo, sin la orden de medir, en código lento de tres proyectos de código abierto (sqlparse, Python-Markdown, lexbor), 144 ejecuciones. Con `wz` usó un 5% menos de contexto que sin reglas y sin `wz` (intervalo del 95%: de −20% a +11%, p = 0,57); por proyecto, +3%, +21% y −31%. Todas las ejecuciones, con `wz` o sin él, pasaron una comprobación independiente, lograron casi la misma aceleración y midieron el tiempo antes del primer cambio: el agente mide aunque no se le pida. El informe nombró la memoria en 44 de 48 ejecuciones con `wz`, en 1 de 48 sin reglas y en 47 de 48 con hyperfine y reglas.
+**En proyectos reales no se muestra ahorro.** En la [ronda 17 (en inglés)](BENCHMARKS.md), planificada antes de la primera ejecución, Claude Code (Haiku) recibió solo el objetivo, sin la orden de medir, en código lento de tres proyectos de código abierto (sqlparse, Python-Markdown, lexbor), 144 ejecuciones. Con `wz` usó un 5% menos de contexto que sin reglas y sin `wz` (intervalo del 95%: de −20% a +11%, p = 0,57); por proyecto, +3%, +21% y −31%. Todas las ejecuciones, con `wz` o sin él, pasaron una comprobación independiente, lograron casi la misma aceleración y midieron el tiempo antes del primer cambio: el agente mide aunque no se le pida. Hallado después: en los dos proyectos de Python, `wz` y la utilidad de memoria de los agentes con hyperfine solo midieron el lanzador de Python, así que la memoria que estos agentes informaron ahí es errónea (véase el fallo conocido más abajo).
 
 En dos tareas pequeñas de un solo archivo, cuyo texto ordena medir, sí lo hay:
 
@@ -58,7 +58,7 @@ Parte de ese tiempo es **comprobar menos**: sin `wz`, los agentes probaron otras
 
 Media de 20 ejecuciones, v0.4.0, Windows. «Sin `wz`» significa sin reglas, con hyperfine instalado. El plan se fijó antes de la primera ejecución, cada diferencia de la tabla tiene p < 0,05 tras la corrección de Holm (el tiempo de `hotspot` se apoya en parte en dos ejecuciones largas) y todas las ejecuciones pasaron una comprobación independiente. `matmul` llegó a 11,0× sin `wz` y 9,0× con él (p = 0,15); en las rondas 9–12, 11× o más apareció en 13 de 47 ejecuciones sin `wz` y en 6 de 66 con él (post hoc, p = 0,012), así que parte del tiempo ahorrado puede ser optimización no hecha. Dos tareas pequeñas, un solo modelo, un solo equipo: [método y límites (en inglés)](BENCHMARKS.md).
 
-- **Preciso:** se comprueba en cada commit con programas de respuesta conocida.
+- **Preciso:** se comprueba en cada commit con programas de respuesta conocida. **Fallo conocido en Windows:** el Python de Microsoft Store lanzado por otro programa (un venv, `sh -c`, `py`) se ejecuta fuera de lo que observa `wz`. El tiempo y la salida son correctos; el tiempo de CPU, la memoria y las funciones calientes son los del lanzador, sin `?` ([detalles (en inglés)](BENCHMARKS.md)). Los demás Python, y `wz run -- python` sin venv, no están afectados.
 - **Sobrecarga en Windows:** menos de un 1% en un cálculo que usa poca memoria; en uno limitado por la memoria, el muestreo cambió el tiempo hasta un +15% y un −29% ([detalles](BENCHMARKS.md#overhead)). `--only cpu,memory` no muestrea.
 - **Honesto:** lo que no pudo medir se marca con `?` y el motivo, nunca como cero.
 

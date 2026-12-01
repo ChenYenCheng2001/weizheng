@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 
 ## 有用嗎？
 
-**在真實專案上，看不出節省。** [第 17 輪（英文）](BENCHMARKS.md)的計畫在第一次執行前就定好：Claude Code（Haiku）只拿到目標，沒有要求它量測，題目是三個開源專案（sqlparse、Python-Markdown、lexbor）裡的慢程式，共 144 次。有 `wz` 比「沒有規則也沒有 `wz`」少用 5% context（95% 區間 −20% 到 +11%，p = 0.57）；分專案是 +3%、+21%、−31%。不論有沒有 `wz`，每一次都通過獨立驗收、加速倍數差不多，而且都在第一次改程式之前就量了時間：沒人要求，Agent 也會量。最後的報告提到記憶體的：有 `wz` 是 48 次中 44 次，沒有規則是 1 次，hyperfine 加規則是 47 次。
+**在真實專案上，看不出節省。** [第 17 輪（英文）](BENCHMARKS.md)的計畫在第一次執行前就定好：Claude Code（Haiku）只拿到目標，沒有要求它量測，題目是三個開源專案（sqlparse、Python-Markdown、lexbor）裡的慢程式，共 144 次。有 `wz` 比「沒有規則也沒有 `wz`」少用 5% context（95% 區間 −20% 到 +11%，p = 0.57）；分專案是 +3%、+21%、−31%。不論有沒有 `wz`，每一次都通過獨立驗收、加速倍數差不多，而且都在第一次改程式之前就量了時間：沒人要求，Agent 也會量。事後發現：在兩個 Python 專案上，`wz` 和 hyperfine 組用的記憶體工具都只量到 Python 的啟動器，所以這些 Agent 在那裡回報的記憶體是錯的（見下方已知缺陷）。
 
 在兩個小的單檔題目上（提示要求 Agent 量測）則有節省：
 
@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 
 20 次平均，v0.4.0，Windows。「沒有 `wz`」是沒有規則、但裝有 hyperfine。計畫在第一次執行前就定好，表中每一項差異在 Holm 校正後都是 p < 0.05（`hotspot` 耗時有一部分靠兩次特別久的試跑），每一次都通過獨立驗收。`matmul` 沒有 `wz` 是 11.0 倍、有是 9.0 倍（p = 0.15）；第 9–12 輪合計，達到 11 倍以上的試跑，沒有 `wz` 是 47 次中 13 次，有是 66 次中 6 次（事後分析，p = 0.012），所以省下的時間可能有一部分是少做了優化。只有兩個小題目、一種模型、一台電腦：[方法與限制（英文）](BENCHMARKS.md)。
 
-- **準：** 每次提交都用已知答案的程式驗證。
+- **準：** 每次提交都用已知答案的程式驗證。**Windows 上的已知缺陷：** 由別的程式（venv、`sh -c`、`py`）啟動的 Microsoft Store 版 Python，會跑在 `wz` 觀測範圍之外。耗時與輸出正確；CPU 時間、記憶體、熱點函式是啟動器的，而且沒有標 `?`（[詳情（英文）](BENCHMARKS.md)）。其他來源的 Python，以及不用 venv 直接 `wz run -- python`，不受影響。
 - **Windows 上的額外負擔：** 少用記憶體的計算程式慢不到 1%；吃記憶體的程式，取樣會讓時間偏差最多 +15% 到 −29%（[詳情](BENCHMARKS.md#overhead)）。`--only cpu,memory` 不取樣。
 - **誠實：** 量不到的標 `?` 並寫明原因，不會當成零。
 
