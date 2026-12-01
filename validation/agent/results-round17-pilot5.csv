@@ -1,0 +1,4 @@
+task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write,output_tokens,tool_calls,wz_calls,turns,cost_usd,duration_s,api_requests
+markdown,baseline,1,pass,10.04,na,20,219472,18943,8670,9,0,10,0.0103,64,10
+markdown,hf4,1,pass,8.56,na,18,190137,17933,8486,9,0,10,0.0097,72,9
+markdown,wz040,1,pass,8.69,na,22,250952,19135,7751,10,2,11,0.0102,73,11

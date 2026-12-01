@@ -1,6 +1,6 @@
 # weizheng (`wz`)
 
-**Coding agent 用猜的，`wz` 讓它看見。** 在任何程式前面加一個指令：耗時、記憶體、熱點函式，以及和上一次相比改變了什麼。
+**給 coding agent 的效能鏡子。** 在任何程式前面加一個指令：耗時、記憶體、熱點函式，以及和上一次相比改變了什麼。
 
 [English](README.md) · 繁體中文 · [日本語](README.ja.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Español](README.es.md)
 
@@ -37,7 +37,9 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 
 ## 有用嗎？
 
-同一個 agent（Claude Code，Haiku），同樣兩個小的單檔優化題目：
+**在真實專案上，看不出節省。** [第 17 輪（英文）](BENCHMARKS.md)的計畫在第一次執行前就定好：Claude Code（Haiku）只拿到目標，沒有要求它量測，題目是三個開源專案（sqlparse、Python-Markdown、lexbor）裡的慢程式，共 144 次。有 `wz` 比「沒有規則也沒有 `wz`」少用 5% context（95% 區間 −20% 到 +11%，p = 0.57）；分專案是 +3%、+21%、−31%。不論有沒有 `wz`，每一次都通過獨立驗收、加速倍數差不多，而且都在第一次改程式之前就量了時間：沒人要求，Agent 也會量。最後的報告提到記憶體的：有 `wz` 是 48 次中 44 次，沒有規則是 1 次，hyperfine 加規則是 47 次。
+
+在兩個小的單檔題目上（提示要求 Agent 量測）則有節省：
 
 | | 沒有 | 有 `wz` | |
 |---|---|---|---|

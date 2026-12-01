@@ -1,6 +1,6 @@
 # weizheng (`wz`)
 
-**Coding agents guess what is slow. `wz` shows them.** One command before any program: time, memory, hot functions, and what changed since the last run.
+**A performance mirror for coding agents.** One command before any program: time, memory, hot functions, and what changed since the last run.
 
 English · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Español](README.es.md)
 
@@ -37,7 +37,9 @@ From then on it measures with `wz`. The installer does not touch your agent's fi
 
 ## Does it help?
 
-The same agent (Claude Code, Haiku) on two small, single-file optimization tasks:
+**On real projects, no saving is shown.** In [round 17](BENCHMARKS.md), planned before its first run, Claude Code (Haiku) was told only the goal, with no word about measuring, on slow code in three open-source projects (sqlparse, Python-Markdown, lexbor), 144 runs. With `wz` it used 5% less context than without rules and without `wz` (95% interval −20% to +11%, p = 0.57); by project +3%, +21% and −31%. Every run, with or without `wz`, passed an independent check, reached about the same speedup, and timed the program before its first change: the agent measured without being told to. Memory was named in the report in 44 of 48 runs with `wz`, 1 of 48 without rules, and 47 of 48 with hyperfine and rules.
+
+On two small, single-file tasks, where the prompt orders the agent to measure, there is one:
 
 | | without | with `wz` | |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 # weizheng (`wz`)
 
-**Los agentes de programación adivinan qué va lento. `wz` se lo muestra.** Un comando delante de cualquier programa: tiempo, memoria, funciones calientes y qué cambió desde la última ejecución.
+**Un espejo de rendimiento para agentes de programación.** Un comando delante de cualquier programa: tiempo, memoria, funciones calientes y qué cambió desde la última ejecución.
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · Español
 
@@ -37,7 +37,9 @@ Desde entonces mide con `wz`. El instalador no toca los archivos de tu agente. S
 
 ## ¿Sirve de algo?
 
-El mismo agente (Claude Code, Haiku) en dos tareas pequeñas de optimización de un solo archivo:
+**En proyectos reales no se muestra ahorro.** En la [ronda 17 (en inglés)](BENCHMARKS.md), planificada antes de la primera ejecución, Claude Code (Haiku) recibió solo el objetivo, sin la orden de medir, en código lento de tres proyectos de código abierto (sqlparse, Python-Markdown, lexbor), 144 ejecuciones. Con `wz` usó un 5% menos de contexto que sin reglas y sin `wz` (intervalo del 95%: de −20% a +11%, p = 0,57); por proyecto, +3%, +21% y −31%. Todas las ejecuciones, con `wz` o sin él, pasaron una comprobación independiente, lograron casi la misma aceleración y midieron el tiempo antes del primer cambio: el agente mide aunque no se le pida. El informe nombró la memoria en 44 de 48 ejecuciones con `wz`, en 1 de 48 sin reglas y en 47 de 48 con hyperfine y reglas.
+
+En dos tareas pequeñas de un solo archivo, cuyo texto ordena medir, sí lo hay:
 
 | | sin `wz` | con `wz` | |
 |---|---|---|---|

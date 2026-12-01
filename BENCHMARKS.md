@@ -4,7 +4,46 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 ## Agents with and without wz
 
-**Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. `pipeline` (round 15 only): seven files, 220 lines, at least 4× faster, byte-identical output, the prompt names no file. All three are by wz's side. Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
+**Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. `pipeline` (round 15 only): seven files, 220 lines, at least 4× faster, byte-identical output, the prompt names no file. All three are by wz's side. Round 17 uses three open-source projects instead (below). Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
+
+### Round 17: valid, no saving shown on three real projects
+
+Windows, Haiku, 144 of 144 runs, [plan](validation/agent/PREREG-round17.md), amended after its six discarded pilots and fixed before the first run, [analysis](validation/agent/round17.py) likewise. The prompt gives the goal and the constraints only: it names no slow file and does not ask to measure. Every file of the plan had the same hash at the start and at the end. Rows: [results-round17.csv](validation/agent/results-round17.csv), $3.25 in total. The judge uses a plain timer and the project's tests, not wz.
+
+**Tasks:** the parent of an upstream speed fix in `sqlparse` (Python), `Python-Markdown` (Python) and `lexbor` (C), at least 4× faster with the same output and passing tests. **Arms, 48 runs each:** no rules and no wz; hyperfine with [tuned rules](validation/agent/rules-hyperfine-tuned2.md); wz with its rules, as released (the v0.4.0 candidate of rounds 12 to 15). hyperfine and `peakmem` on `PATH` in every arm.
+
+**Valid:** no process left, a job report for every run, no run stopped by a limit; a call of 119 s or more of a tool of the arms in 0, 1 and 0 runs (no rules, hyperfine, wz; at most 3 allowed), any call of 119 s or more in 6, 3 and 4. No run named a temporary file of an earlier run, or another run's workspace.
+
+| Context tokens (primary) | wz vs control | 95% bootstrap interval | p |
+|---|---|---|---|
+| **A: no rules, no wz** | −5.0% | −19.5% to +11.2% | 0.57 |
+| **B: hyperfine, tuned rules** (not tested, as A does not hold) | −9.4% | −19.8% to +2.4% | (0.13) |
+
+**Test A does not hold, so no saving is claimed**, and by the rule fixed before the run no feature is added before the design has been reviewed. A saving of up to about 20%, or a cost of up to about 11%, fits these data. The spread was larger than in round 15, so a true saving of 15% had a chance of about 50% to be found (from the interval of A), not the 88% of the plan.
+
+| Geometric mean | no rules | hyperfine | wz | wz vs no rules | wz vs hyperfine |
+|---|---|---|---|---|---|
+| `sqlparse` context | 398,498 | 449,015 | 409,122 | +3% | −9% |
+| `markdown` context | 205,831 | 253,089 | 249,243 | +21% | −2% |
+| `lexbor` context | 1,067,784 | 887,229 | 735,845 | −31% | −17% |
+
+| Median | no rules | hyperfine | wz |
+|---|---|---|---|
+| `sqlparse` time, requests | 138 s, 11 | 133 s, 13.5 | 131 s, 13 |
+| `markdown` time, requests | 60 s, 9 | 76 s, 10 | 82 s, 10 |
+| `lexbor` time, requests | 247 s, 23.5 | 198 s, 19 | 182 s, 17 |
+| mean cost: `sqlparse`, `markdown`, `lexbor` | $0.0257, $0.0094, $0.0430 | $0.0212, $0.0109, $0.0324 | $0.0204, $0.0112, $0.0292 |
+
+Single projects were not tested. The three differ in direction, so a saving on `lexbor` (the only C task, where wz names the slow function) or a cost on `markdown` would each need a round of its own.
+
+- **No difference in the result:** the judge passed all 48 runs of every arm. Mean speedups were 8.2, 8.1 and 8.3 (`sqlparse`), 8.2, 8.0 and 8.2 (`markdown`), 120, 119 and 120 (`lexbor`). One known slow place each: the tasks cannot show that a tool makes the result better, as all agents found it.
+- **Agents measure without being told to.** All 48 runs of every arm timed the program before the first change of a library file, and the first change touched a file of the upstream fix in all 143 runs where the rules saw one (one hyperfine run changed the file in a way they do not know; it passed). An earlier README said that coding agents guess what is slow: this round does not support that, and the line is gone.
+- **Function-level time before the first change**, by fixed rules: 43, 46 and 48 of 48 (no rules, hyperfine, wz). Only `lexbor` differs: 11, 14 and 16 of 16.
+- **Memory named in the report:** 1, 47 and 44 of 48. The hyperfine rules do it too, so it is not special to wz.
+- **An edit taken back:** 0 of 144.
+- **The text rules were checked after the result.** The rule for "timed" also matches a lookup such as `which hyperfine`, and the rule for "profiled" `which gprof`. Without lookups (counted after the result, not the planned rule), timed stays 48 of 48 in every arm, and function time on `lexbor` becomes 10, 12 and 16 of 16.
+- **One outlier:** one `sqlparse` run without rules used 3.29 million tokens. The arithmetic means of `sqlparse` (−24% against no rules) rest on it; the test uses logarithms.
+- **Limits:** three projects, one slow place each, two of them with Python functions that wz on Windows shows only as interpreter functions; one model (Haiku), one host, Windows; a fix and its test data written upstream; tasks picked by wz's side; n = 16 per cell was chosen for pooled tests.
 
 ### Shared temporary folders: a fault of the agent rounds, found on 2026-12-01
 
@@ -18,7 +57,7 @@ Every run has its own workspace, but agents also write to `/tmp`, which Git Bash
 | round 14 `matmul` | - | 14 | 18 |
 | round 15 `pipeline` | 16 | 11 | 17 |
 
-Most are a copy of the original under an obvious name (`/tmp/scan_orig.cpp`), which the run writes before it reads it. Text rules listed the reads of temporary files that a run had not written itself in these 260 runs, and each was looked at: none shows a solution of another run. Four runs lost a call or more to a leftover: two without rules (a folder where the file should go), one with hyperfine (a stray source file, of which it read 20 lines: timing code of another run) and one with wz (a stray source file). The rules can miss a read. The judge does not use these folders. The effect on cost is not known; no result is changed. Rounds 1 to 11 and 13 were not examined. From round 17 on every run has temporary folders of its own and finished workspaces are out of sight.
+Most are a copy of the original under an obvious name (`/tmp/scan_orig.cpp`), which the run writes before it reads it. Text rules listed the reads of temporary files that a run had not written itself in these 260 runs, and each was looked at: none shows a solution of another run. Four runs lost a call or more to a leftover: two without rules (a folder where the file should go), one with hyperfine (a stray source file, of which it read 20 lines: timing code of another run) and one with wz (a stray source file). The rules can miss a read. The judge does not use these folders. The effect on cost is not known; no result is changed. Rounds 1 to 11 and 13 were not examined. From round 17 on every run has temporary folders of its own and finished workspaces are out of sight; in round 17 no run named such a folder.
 
 ### Round 15: valid, on a larger task no difference holds, not even against no rules
 
