@@ -1,4 +1,4 @@
-# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first four pilots
+# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first five pilots
 
 **Amendment 1 (2026-12-01, after the first pilot, before any run of the round).** The pilot (9 runs, $0.17, discarded; `health.py`, failing
 commands, job reports and cost were read, no verdict, speedup or token count of an arm) showed two faults. The text below is the amended plan;
@@ -34,7 +34,9 @@ three more; the second amended version is in `c8e7aa8`.
 **Amendment 4 (2026-12-01, after the fourth pilot, before any run of the round).** The fourth pilot (9 runs, $0.18, about $2.9 for 144) had no
 process left, no call of 119 s or more, no shared temporary file and no run without an end. One run wrote a file beside its workspace, in the folder
 that all workspaces had in common. Every workspace now has a parent folder of its own, and changes in the common folder are counted with
-`drive_met`. A fifth pilot of three runs (`markdown`, one per arm, `results-round17-pilot5.csv`) only checks that this works; then the round starts.
+`drive_met`. A fifth pilot of three runs (`markdown`, one per arm, `results-round17-pilot5.csv`) only checks that this works. It did, except that one run wrote a profile to `X:\tmp\p.out`, a name that an earlier run had used there. The harness now
+moves what a run made in `X:\tmp` away when the run has ended, and the leftovers of all earlier runs were moved away before the round. A sixth pilot of
+the same three runs (`results-round17-pilot6.csv`) checks that; then the round starts.
 
 **Question.** Does wz let an agent do the same work with less, when the agent may use any tool it finds and is told only the goal?
 Replaces round 16 (published, never run; its pilot of 8 runs was discarded and no outcome was read). For this question round 16 had two

@@ -86,7 +86,14 @@ one() {  # task arm trial
     local changed met=0 name
     changed=$({ find /d/tmp /c/tmp -mindepth 1 -newermt "@$start" 2>/dev/null | cut -d/ -f1-4
       find "$WORK_DIR" -mindepth 1 -maxdepth 1 -newermt "@$start" ! -path "$box" ! -path "${DONE_DIR:-none}" 2>/dev/null; } | sort -u)
-    for name in $changed; do if (($(stat -c %W "$name") < start)); then met=$((met + 1)); fi; done
+    for name in $changed; do
+      if (($(stat -c %W "$name") < start)); then
+        met=$((met + 1))
+      elif [[ -n ${DONE_DIR:-} && $name == /[cd]/tmp/* ]]; then  # what this run made there goes with it
+        mkdir -p "$ws/.drive_tmp"
+        mv "$name" "$ws/.drive_tmp/" || true
+      fi
+    done
     echo "$task,$arm,$trial,$(<"$ws/.job") drive_tmp $(wc -w <<<"$changed") drive_met $met" >>"${csv%.csv}.jobs"
   fi
   cp "$ws/.transcript.jsonl" "$archive/$task-$arm-${ws##*.}.jsonl"
