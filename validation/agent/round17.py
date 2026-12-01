@@ -7,7 +7,7 @@ and peakmem) and wz040 (the candidate with its rules). Two tests of context toke
 within a task, two-sided, in a fixed order: A, against baseline, at 0.05; B, against hf4, at 0.05, only if A holds in favour of wz.
 Guard of each test: wz040 may pass at most 4 runs fewer than that control, and the test must also hold without the runs that named a
 temporary file or folder that an earlier run of the round had named, or another run's workspace, this repository or the harness (outside.py). Everything else is described only. Validity first: RESULTS.leftover
-must say 0, every run must have a job report, and in each arm at most 3 runs may hold a tool call of 119 s or more, have no end, or
+must say 0, every run must have a job report, and in each arm at most 3 runs may hold a call of 119 s or more of a tool of the arms (wz, hyperfine, peakmem), have no end, or
 have had a process alive 3 s after their end (the job has stopped it)."""
 import csv
 import glob
@@ -101,10 +101,11 @@ def jobs(path):
 
 
 def slow_or_unended(path):
-    """(task, arm) -> transcripts with a tool call of 119 s or more (the limit of the agent's shell is 120 s) or without an end, and all"""
-    out = defaultdict(lambda: [set(), 0])
+    """arm -> [transcripts without an end or with a call of 119 s or more (the limit of the agent's shell is 120 s) of a tool of the arms,
+    all transcripts, transcripts with any call of 119 s or more]"""
+    out = defaultdict(lambda: [set(), 0, set()])
     for f in glob.glob(re.sub(r"\.csv$", "", path) + ".transcripts/*.jsonl"):
-        arm, started, ended, late, usage = os.path.basename(f).split("-")[1], {}, False, False, None
+        arm, started, ended, late, tool = os.path.basename(f).split("-")[1], {}, False, False, False
         for line in open(f, encoding="utf-8", errors="replace"):
             try:
                 ev = json.loads(line)
@@ -115,12 +116,16 @@ def slow_or_unended(path):
             for b in m["content"] if at and isinstance(m, dict) and isinstance(m.get("content"), list) else []:
                 t = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
                 if b.get("type") == "tool_use":
-                    started[b["id"]] = t
+                    started[b["id"]] = t, b["input"].get("command", "")
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in started:
-                    late |= t - started[b["tool_use_id"]] >= 119
+                    t0, cmd = started[b["tool_use_id"]]
+                    if t - t0 >= 119:
+                        late, tool = True, tool or bool(re.search(r"\b(?:wz|hyperfine|peakmem)\b(?!-)", re.sub(r"wz-agent-\S+", "", cmd)))
         out[arm][1] += 1
-        if late or not ended:
+        if tool or not ended:
             out[arm][0].add(os.path.basename(f))
+        if late:
+            out[arm][2].add(os.path.basename(f))
     return out
 
 
@@ -153,7 +158,7 @@ def main():
     bad = {a: len(slow[a][0]) + alive[a] for a in ARMS}
     valid = left == "0" and not missing and all(bad[a] <= 3 and slow[a][1] == 3 * n for a in ARMS)
     print(f"validity: processes left {left}, runs without a job report {len(missing)}, stopped by the limit of time {sorted(stopped)}")
-    print(f"  slow or without end {({a: len(slow[a][0]) for a in ARMS})}, process alive at the end {alive}, transcripts {({a: slow[a][1] for a in ARMS})}",
+    print(f"  a tool of the arms slow, or without end {({a: len(slow[a][0]) for a in ARMS})}, process alive at the end {alive}, transcripts {({a: slow[a][1] for a in ARMS})}, any call of 119 s or more {({a: len(slow[a][2]) for a in ARMS})}",
           "-> valid" if valid else "-> INVALID, no claim")
     print("  peak memory of a run (MB):", {a: max(int(v["peak_mb"]) for k, v in j.items() if k[1] == a) for a in ARMS})
 

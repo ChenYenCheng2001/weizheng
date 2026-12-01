@@ -1,4 +1,4 @@
-# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its first five pilots
+# Round 17: blind test, plan fixed before any run (2026-12-01), amended after its six pilots
 
 **Amendment 1 (2026-12-01, after the first pilot, before any run of the round).** The pilot (9 runs, $0.17, discarded; `health.py`, failing
 commands, job reports and cost were read, no verdict, speedup or token count of an arm) showed two faults. The text below is the amended plan;
@@ -37,6 +37,12 @@ that all workspaces had in common. Every workspace now has a parent folder of it
 `drive_met`. A fifth pilot of three runs (`markdown`, one per arm, `results-round17-pilot5.csv`) only checks that this works. It did, except that one run wrote a profile to `X:\tmp\p.out`, a name that an earlier run had used there. The harness now
 moves what a run made in `X:\tmp` away when the run has ended, and the leftovers of all earlier runs were moved away before the round. A sixth pilot of
 the same three runs (`results-round17-pilot6.csv`) checks that; then the round starts.
+
+**Amendment 5 (2026-12-01, after the sixth pilot, before any run of the round). It loosens a rule.** In the sixth pilot one run (no rules) ran the
+unchanged program on a larger input to compare, which is cubic there and met the 120 s limit of the agent's shell. That is an agent at work, not a
+broken harness, and over 48 runs an arm would often pass the limit of 3. The limit exists because of round 13, where a command that an arm's rules
+prescribed never ended. So a call of 119 s or more now counts against validity only if its command runs a tool of the arms (`wz`, `hyperfine`, `peakmem`).
+All such calls are counted per arm and published. They cost their run a request and its time, as they would any user.
 
 **Question.** Does wz let an agent do the same work with less, when the agent may use any tool it finds and is told only the goal?
 Replaces round 16 (published, never run; its pilot of 8 runs was discarded and no outcome was read). For this question round 16 had two
@@ -96,7 +102,7 @@ Text rules on tool calls; a change made in a way they do not know (for example b
 The release rule was set by round 12 and is not touched.
 
 **Validity, checked first.** No claim unless: no process of an agent run is still running at the end (`results-round17.leftover` is 0); every
-run has a job report; in each arm at most 3 of 48 runs have a tool call of 119 s or more, no end, or a process alive 3 s after their end. The last
+run has a job report; in each arm at most 3 of 48 runs have a call of 119 s or more of a tool of the arms, no end, or a process alive 3 s after their end. The last
 is new: every run is held in a job object (4 GB for the whole tree, 1200 s, `jobrun.py`, written after the pilot of round 16) that stops what
 is left, so it cannot disturb another run. A run stopped by a limit is kept as it is judged, and listed. If the round is invalid it is
 published as invalid and not repeated without the user's decision.
