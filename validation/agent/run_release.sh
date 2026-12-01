@@ -54,14 +54,18 @@ one() {  # task arm trial
     echo '{"mcpServers":{"wz":{"command":"wz","args":["mcp"]}}}' >"$ws/.mcp.json"
     tools+=(mcp__wz__collect mcp__wz__query mcp__wz__diff)
   fi
+  # on Windows a job object limits the memory of the whole tree and leaves nothing behind (jobrun.py)
+  local runner=(timeout 1200)
+  if command -v cygpath >/dev/null; then runner=("$py" -I -B "$(native "$here/jobrun.py")" "${MEM_MB:-4096}" 1200 "$(native "$ws/.job")" --); fi
   start=$(date +%s)
   (cd "$ws" && env "${clean[@]}" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 PATH="$path" \
-    timeout 1200 claude -p "$(cat "$here/tasks/$task/prompt.md")" \
+    "${runner[@]}" claude -p "$(cat "$here/tasks/$task/prompt.md")" \
     --model "$model" --output-format stream-json --verbose --max-turns 50 --permission-mode acceptEdits \
     --setting-sources project --settings "$settings" --strict-mcp-config --mcp-config "$(native "$ws/.mcp.json")" \
     --allowedTools "${tools[@]}" --disallowedTools WebFetch WebSearch Task Agent "Bash(claude:*)" \
     >"$ws/.transcript.jsonl" 2>"$ws/.stderr" </dev/null) || true
   dur=$(($(date +%s) - start))
+  [[ ! -f $ws/.job ]] || echo "$task,$arm,$trial,$(<"$ws/.job")" >>"${csv%.csv}.jobs"
   cp "$ws/.transcript.jsonl" "$archive/$task-$arm-${ws##*.}.jsonl"
   read -r usage requests <<<"$("$py" "$here/transcript.py" "$(native "$ws/.transcript.jsonl")" | tr -d '\r')"
   # A run cut off by the usage limit is not a result: no row, and the round stops here.
@@ -79,6 +83,7 @@ one() {  # task arm trial
 for trial in $(seq "$trials"); do
   for task in ${TASKS:-matmul hotspot}; do
     for i in "${!arms[@]}"; do
+      [[ ! -f $csv.stop ]] || { echo "stopped by $csv.stop"; exit 5; }
       one "$task" "${arms[(i + trial - 1) % ${#arms[@]}]}" "$trial"
       spent=$(awk -F, 'NR > 1 { s += $14 } END { printf "%.4f", s }' "$csv")
       if awk -v s="$spent" -v m="${MAX_COST:-0.60}" 'BEGIN { exit !(s > m) }'; then echo "cost cap reached: \$$spent"; exit 4; fi
