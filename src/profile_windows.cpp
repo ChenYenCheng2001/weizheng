@@ -624,7 +624,7 @@ void ThreadProfiler::stop() {
   if (impl_->worker.joinable()) impl_->worker.join();
 }
 
-void ThreadProfiler::finish(Output& out, std::vector<std::string>& notes, std::size_t max_nodes) {
+void ThreadProfiler::finish(Output& out, std::vector<std::string>& notes, std::size_t max_nodes, const std::string& cwd) {
   stop();
   Impl& s = *impl_;
   for (const auto& n : s.notes) notes.push_back(n);
@@ -670,18 +670,32 @@ void ThreadProfiler::finish(Output& out, std::vector<std::string>& notes, std::s
       continue;
     }
     const auto& [path, sym] = k;
+    NodeRef f;
     if (path == "\x1fpython") {
       const auto a = sym.find('\x1f'), b = sym.rfind('\x1f');
       const std::string file = sym.substr(0, a), qualname = sym.substr(a + 1, b - a - 1), line = sym.substr(b + 1);
-      const std::string base = file.substr(file.find_last_of("\\/") + 1);
-      const NodeRef f{"function", "python:" + file + "!" + qualname + ":" + line}, d{"dso", file};
+      std::string base = file.substr(file.find_last_of("\\/") + 1);
+      auto folded = [](std::string p) {  // Windows paths compare without case and with either slash
+        for (auto& c : p) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return p;
+      };
+      if (std::string dir = folded(cwd); !dir.empty()) {
+        if (dir.back() != '/') dir += '/';
+        if (const std::string full = folded(file); full.size() > dir.size() && full.compare(0, dir.size(), dir) == 0) {
+          base = file.substr(dir.size());
+          for (auto& c : base) c = c == '\\' ? '/' : c;
+        }
+      }
+      f = {"function", "python:" + file + "!" + qualname + ":" + line};
+      const NodeRef d{"dso", file};
       out.node(f, qualname + " (" + base + ":" + line + ")",
                json{{"dso", file}, {"symbol", qualname}, {"line", std::atoi(line.c_str())}, {"language", "python"}}.dump());
       out.node(d, base, json{{"path", file}}.dump());
       out.relations.push_back({f, d, "part_of", "code object of the innermost Python frame of the sampled thread"});
     } else {
       const std::string base = path.substr(path.find_last_of("\\/") + 1);
-      const NodeRef f{"function", path + "!" + sym}, d{"dso", path};
+      f = {"function", path + "!" + sym};
+      const NodeRef d{"dso", path};
       out.node(f, sym == kNoSymbol ? "[" + base + "] (no symbol)" : pretty(sym), json{{"dso", path}, {"symbol", sym}}.dump());
       out.node(d, base, json{{"path", path}}.dump());
       out.relations.push_back({f, d, "part_of", sym == kNoSymbol ? "address in image, no symbol" : "symbols of the image"});

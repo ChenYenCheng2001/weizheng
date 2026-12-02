@@ -52,7 +52,9 @@ def main():
             hot, cold = (float(x) for x in c.execute(f"SELECT stdout_tail FROM runs WHERE id = {r.id}").fetchone()[0].split())
         print("by its own clock: hot_py", hot, "cold_py", cold)
         in_range("hot_py by its own clock", r, "instruction.profile.self_ratio", hot - 0.1, hot + 0.1, "function", "hot_py (work.py:4)")
-        in_range("cold_py by its own clock", r, "instruction.profile.self_ratio", cold - 0.1, cold + 0.1, "function", "cold_py (work.py:10)")
+        # cold_py's own clock includes the generator expression it runs, which is a Python function of its own.
+        parts = [v for n, v, st, _ in r.rows.get(("instruction.profile.self_ratio", "function"), []) if n.startswith("cold_py") and st == "ok"]
+        check("cold_py and its generator by its own clock", len(parts) == 2 and abs(sum(parts) - cold) <= 0.1, f"{parts} want {cold:.3f} +- 0.1")
         check("no interpreter function on top", "_PyEval_EvalFrameDefault" not in out.split('"hot"')[-1][:400], out[:400])
 
         brief = subprocess.run([wz, "run", "--db", db, "--", sys.executable, str(script), "1"], text=True, capture_output=True, timeout=60).stdout
