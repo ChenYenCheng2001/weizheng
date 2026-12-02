@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <cwchar>
+#include <cwctype>
+#include <map>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -116,6 +119,31 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
   if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, stdio, sizeof(stdio), nullptr, nullptr))
     return fail(GetLastError());
 
+  // The environment of wz, with what the probes add.
+  std::wstring environment;
+  if (observe && !observe->env.empty()) {
+    auto upper = [](std::wstring s) {
+      for (auto& c : s) c = static_cast<wchar_t>(towupper(c));
+      return s;
+    };
+    std::map<std::wstring, std::wstring> order;
+    if (wchar_t* block = GetEnvironmentStringsW()) {
+      for (const wchar_t* p = block; *p; p += wcslen(p) + 1) {
+        const std::wstring e = p;
+        const auto eq = e.find(L'=', 1);  // names such as "=C:" start with '='
+        if (eq != std::wstring::npos) order[upper(e.substr(0, eq))] = e;
+      }
+      FreeEnvironmentStringsW(block);
+    }
+    for (const auto& e : observe->env) {
+      const std::wstring w = wide(e);
+      const auto eq = w.find(L'=');
+      if (eq != std::wstring::npos) order[upper(w.substr(0, eq))] = w;
+    }
+    for (const auto& [name, e] : order) environment += e + L'\0';
+    environment += L'\0';
+  }
+
   STARTUPINFOEXW startup{};
   startup.StartupInfo.cb = sizeof(startup);
   startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -125,7 +153,8 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
   startup.lpAttributeList = attributes;
   PROCESS_INFORMATION child{};
   if (!CreateProcessW(command.application.c_str(), command.line.data(), nullptr, nullptr, TRUE,
-                      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP, nullptr, cwd.c_str(),
+                      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+                      environment.empty() ? nullptr : environment.data(), cwd.c_str(),
                       &startup.StartupInfo, &child))
     return fail(GetLastError());
   Handle process{child.hProcess};
