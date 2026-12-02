@@ -710,7 +710,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   const auto stderr_path = temp.dir / "stderr";
   const auto settings = collector_settings(a);
   NativeObserve observe{interval_ns, b.max_nodes_per_kind,
-                        [&](std::string_view c) { return settings.value(std::string(c), true); }};
+                        [&](std::string_view c) { return settings.value(std::string(c), true); }, {}};
 #ifdef _WIN32
   // CUDA (deep): the probe that the CUDA driver loads, as on Linux.
   CollectorPtr cuda;
