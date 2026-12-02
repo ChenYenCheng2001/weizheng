@@ -175,7 +175,7 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
     out.system_s = seconds(system);
   }
   sampler.reset();
-  if (profiler) profiler->finish(out.out, observe->max_nodes);
+  if (profiler) profiler->finish(out.out, out.notes, observe->max_nodes, args.cwd);
   if (observer) observer->finish(out);
   DWORD code = 0;
   if (!GetExitCodeProcess(process.value, &code)) return fail(GetLastError());

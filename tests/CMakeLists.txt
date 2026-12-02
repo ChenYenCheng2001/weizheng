@@ -15,6 +15,8 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME native_fidelity COMMAND Python3::Interpreter
              ${CMAKE_CURRENT_SOURCE_DIR}/native_fidelity.py $<TARGET_FILE:wz> $<TARGET_FILE:native_workload>)
     set_tests_properties(native_fidelity PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE LABELS validation)
+    add_test(NAME native_python COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/native_python.py $<TARGET_FILE:wz>)
+    set_tests_properties(native_python PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE LABELS validation SKIP_RETURN_CODE 77)
     # wz whose job lets a program start others outside it, as Windows does with Microsoft Store programs.
     add_executable(wz_breakaway ${PROJECT_SOURCE_DIR}/src/main.cpp ${PROJECT_SOURCE_DIR}/src/native_windows.cpp)
     target_link_libraries(wz_breakaway PRIVATE wz_core wz_warnings)
