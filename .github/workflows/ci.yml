@@ -56,6 +56,9 @@ jobs:
         os: [windows-2025, macos-15]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5  # the Python tests read functions of CPython 3.13
+        with:
+          python-version: "3.13"
       - run: cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - run: cmake --build build/native --config Release --parallel 2
       - run: ctest --test-dir build/native -C Release --output-on-failure

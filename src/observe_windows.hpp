@@ -71,7 +71,7 @@ class ThreadProfiler {
   explicit ThreadProfiler(const RunProcesses& processes);
   ~ThreadProfiler();
   void stop();  // before the job closes; idempotent
-  void finish(Output& out, std::size_t max_nodes);
+  void finish(Output& out, std::vector<std::string>& notes, std::size_t max_nodes);
 
  private:
   struct Impl;
