@@ -1,0 +1,3 @@
+LIBRARY wz_heap
+EXPORTS
+  DetourFinishHelperProcess @1 NONAME

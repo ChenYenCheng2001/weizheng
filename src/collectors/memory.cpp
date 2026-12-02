@@ -1,5 +1,5 @@
 // Memory: exact peak RSS and faults from rusage, sampled RSS/swap from procfs,
-// and (deep 'alloc') heap activity from the LD_PRELOAD allocator probe.
+// The heap probe (deep 'alloc') is read in alloc.cpp.
 
 #include <dirent.h>
 
@@ -80,86 +80,8 @@ class MemoryCollector final : public Collector {
 };
 
 // ---- deep 'alloc' ----
-constexpr std::string_view kAlloc[] = {"memory.alloc.count",    "memory.alloc.bytes",  "memory.alloc.frees",
-                                       "memory.alloc.live_peak", "memory.alloc.leaked", "memory.alloc.bucket.count"};
-
-class AllocCollector final : public Collector {
- public:
-  std::string_view name() const override { return "alloc"; }
-  bool deep() const override { return true; }
-  std::span<const std::string_view> metrics() const override { return kAlloc; }
-
-  void prepare(std::vector<std::string>& env, const Context& ctx) override {
-    lib_ = ctx.probe_lib_dir + "/libwz_alloc.so";
-    if (!std::filesystem::exists(lib_)) {
-      missing_ = "probe library not found: " + lib_;
-      return;
-    }
-    set_env(env, "LD_PRELOAD", lib_, true);
-    set_env(env, "WZ_PROBE_DIR", ctx.probe_dir);
-  }
-
-  void finish(const Context& ctx, Output& out) override {
-    if (!missing_.empty()) {
-      for (auto m : kAlloc) out.missing(std::string(m), Status::Unsupported, missing_);
-      return;
-    }
-    double count = 0, bytes = 0, frees = 0, peak = 0, live = 0;
-    std::map<int, double> buckets;
-    int files = 0;
-    for (const auto& e : std::filesystem::directory_iterator(ctx.probe_dir)) {
-      if (e.path().filename().string().rfind("alloc.", 0) != 0) continue;
-      auto s = read_file(e.path().string());
-      if (!s || s->rfind("wz-alloc 1", 0) != 0) continue;
-      ++files;
-      std::istringstream in(*s);
-      std::string key;
-      double v;
-      while (in >> key) {
-        if (key == "bucket") {
-          int k;
-          in >> k >> v;
-          buckets[k] += v;
-          continue;
-        }
-        if (!(in >> v)) break;
-        if (key == "count") count += v;
-        else if (key == "bytes") bytes += v;
-        else if (key == "frees") frees += v;
-        else if (key == "live_peak") peak += v;
-        else if (key == "live_end") live += v;
-      }
-    }
-    if (files == 0) {
-      for (auto m : kAlloc)
-        out.missing(std::string(m), Status::Unknown,
-                    "no probe output: static or setuid binary, custom allocator, or exit without atexit");
-      return;
-    }
-    const std::string note = std::to_string(files) + " process(es) reported";
-    for (auto [m, v] : {std::pair{"memory.alloc.count", count}, {"memory.alloc.bytes", bytes},
-                        {"memory.alloc.frees", frees}, {"memory.alloc.live_peak", peak}, {"memory.alloc.leaked", live}}) {
-      out.put(m, v);
-      out.metrics.back().reason = note;
-    }
-    bool any = false;
-    for (auto [k, n] : buckets) {
-      if (n <= 0) continue;
-      const NodeRef ref{"alloc_bucket", "2^" + std::to_string(k)};
-      out.node(ref, "<= " + std::to_string(1ULL << std::min(k, 62)) + " B");
-      out.put("memory.alloc.bucket.count", n, ref);
-      any = true;
-    }
-    if (!any) out.missing("memory.alloc.bucket.count", Status::Unknown, "no allocations recorded");
-  }
-
- private:
-  std::string lib_, missing_;
-};
-
 }  // namespace
 
 CollectorPtr make_memory_collector() { return std::make_unique<MemoryCollector>(); }
-CollectorPtr make_alloc_collector() { return std::make_unique<AllocCollector>(); }
 
 }  // namespace wz

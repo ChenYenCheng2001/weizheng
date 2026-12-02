@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "clock.hpp"
+#include "detours.h"
 
 namespace wz {
 namespace {
@@ -152,11 +153,25 @@ NativeExit run_native(const CollectArgs& args, double timeout_s, const std::file
   startup.StartupInfo.hStdError = error.value;
   startup.lpAttributeList = attributes;
   PROCESS_INFORMATION child{};
-  if (!CreateProcessW(command.application.c_str(), command.line.data(), nullptr, nullptr, TRUE,
-                      EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
-                      environment.empty() ? nullptr : environment.data(), cwd.c_str(),
-                      &startup.StartupInfo, &child))
-    return fail(GetLastError());
+  // A DLL to add to the program's imports (the heap probe). Detours takes a narrow path, so the short form of it.
+  std::string inject;
+  if (observe)
+    for (const auto& e : observe->env)
+      if (e.rfind("WZ_INJECT_DLL=", 0) == 0) {
+        const std::wstring path = wide(e.substr(14));
+        wchar_t shorter[MAX_PATH] = {};
+        const DWORD n = GetShortPathNameW(path.c_str(), shorter, MAX_PATH);
+        inject = utf8(n && n < MAX_PATH ? std::wstring(shorter, n) : path);
+      }
+  constexpr DWORD kFlags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+  void* const block = environment.empty() ? nullptr : environment.data();
+  const BOOL started =
+      inject.empty()
+          ? CreateProcessW(command.application.c_str(), command.line.data(), nullptr, nullptr, TRUE, kFlags, block, cwd.c_str(),
+                           &startup.StartupInfo, &child)
+          : DetourCreateProcessWithDllExW(command.application.c_str(), command.line.data(), nullptr, nullptr, TRUE, kFlags, block,
+                                          cwd.c_str(), &startup.StartupInfo, &child, inject.c_str(), nullptr);
+  if (!started) return fail(GetLastError());
   Handle process{child.hProcess};
   Handle thread{child.hThread};
   if (!AssignProcessToJobObject(job.value, process.value)) {
