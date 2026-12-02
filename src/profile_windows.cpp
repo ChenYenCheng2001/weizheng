@@ -624,6 +624,8 @@ void ThreadProfiler::stop() {
   if (impl_->worker.joinable()) impl_->worker.join();
 }
 
+std::string demangle(const std::string& s) { return pretty(s); }  // CUDA kernel names (collectors/cuda.cpp)
+
 void ThreadProfiler::finish(Output& out, std::vector<std::string>& notes, std::size_t max_nodes, const std::string& cwd) {
   stop();
   Impl& s = *impl_;
