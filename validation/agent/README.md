@@ -17,5 +17,6 @@ Transcripts are not published.
 | 15 | fixed plan, a larger task; no test holds, not even against no rules | yes |
 | 16 | fixed plan, three real projects | not run; its pilot was stopped (host out of memory) and is discarded |
 | 17 | fixed plan, three real projects, prompt without any order to measure, three arms, 144 runs; replaces 16 | yes; test A (context, wz vs no rules) does not hold |
+| 18 | fixed plan, round 12 repeated for the build with the fix of processes outside the job | yes; release rule not met (`hotspot` wall time) |
 
 The pilot of a round is in `results-round*-pilot*.csv` and is never analysed (round 17 has six).
