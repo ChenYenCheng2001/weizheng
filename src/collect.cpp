@@ -2,30 +2,45 @@
 
 #ifdef __linux__
 #include <dirent.h>
-#include <signal.h>
 #include <unistd.h>
 #endif
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <signal.h>
+#include <sys/stat.h>
 #include <time.h>
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <random>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 #include "clock.hpp"
+#include "json_compare.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
+#include "stats.hpp"
 #include "types.hpp"
 #ifdef __linux__
 #include "collectors/collector.hpp"
@@ -245,6 +260,77 @@ Digest digest_of(const fs::path& path) {
   return {static_cast<int64_t>(total), hex};
 }
 
+// --ignore-output: the digest of a captured stream without the matching text. The stream, its own digest and its tail stay
+// as they are. Only the first 1000 characters of a line are searched, so that std::regex cannot exhaust the stack.
+Digest digest_without(const fs::path& path, const std::regex& ignore) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return {};
+  fs::path filtered = path;
+  filtered += ".compared";
+  {
+    std::ofstream out(filtered, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+      const std::size_t n = std::min<std::size_t>(line.size(), 1000);
+      out << std::regex_replace(line.substr(0, n), ignore, "") << line.substr(n);
+      if (!in.eof()) out << '\n';
+    }
+  }
+  return digest_of(filtered);
+}
+
+// --tee: what the target writes also reaches the caller, while it runs. The target writes to the same files as without it.
+class Tee {
+ public:
+  Tee(bool on, const fs::path& out, const fs::path& err) {
+    if (!on) return;
+#ifdef _WIN32  // the same bytes: no second carriage return
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
+    thread_ = std::thread([this, out, err] {
+#ifndef _WIN32  // a caller that closes its pipe ends the copying, not wz
+      sigset_t pipe;
+      sigemptyset(&pipe);
+      sigaddset(&pipe, SIGPIPE);
+      pthread_sigmask(SIG_BLOCK, &pipe, nullptr);
+#endif
+      std::streamoff out_at = 0, err_at = 0;
+      for (std::unique_lock lock(mutex_);;) {
+        const bool last = done_.wait_for(lock, std::chrono::milliseconds(50), [this] { return finished_; });
+        copy(out, out_at, stdout);
+        copy(err, err_at, stderr);
+        if (last) return;
+      }
+    });
+  }
+  ~Tee() { finish(); }
+  void finish() {
+    if (!thread_.joinable()) return;
+    {
+      const std::lock_guard lock(mutex_);
+      finished_ = true;
+    }
+    done_.notify_one();
+    thread_.join();
+  }
+
+ private:
+  static void copy(const fs::path& from, std::streamoff& at, FILE* to) {
+    std::ifstream in(from, std::ios::binary);
+    if (!in || !in.seekg(at)) return;
+    char buf[16384];
+    while (in.read(buf, sizeof buf), in.gcount() > 0) {
+      at += in.gcount();
+      std::fwrite(buf, 1, static_cast<std::size_t>(in.gcount()), to);
+    }
+    std::fflush(to);
+  }
+  std::thread thread_;
+  std::mutex mutex_;
+  std::condition_variable done_;
+  bool finished_ = false;
+};
+
 // CollectArgs::setup (e.g. a build) runs once before measuring, unobserved. A failure aborts the call
 // with the command's own output, so a compile error costs one call instead of a separate build step.
 json run_setup(const CollectArgs& a, double timeout_s, [[maybe_unused]] const Budget& b) {
@@ -335,13 +421,95 @@ struct Rep {
   std::optional<int> exit_code, term_signal;
   int64_t t0 = 0, wall_ns = 0;
   std::string stdout_tail, stderr_tail, error;
-  Digest out_digest, err_digest;
+  Digest out_digest, err_digest, out_compared, err_compared;  // compared: without the text --ignore-output matches
 };
+
+void digest_output(Rep& rep, const CollectArgs& a, const fs::path& out, const fs::path& err) {
+  rep.out_compared = rep.out_digest = digest_of(out);
+  rep.err_compared = rep.err_digest = digest_of(err);
+  if (a.ignore_output.empty()) return;
+  const std::regex ignore(a.ignore_output);
+  rep.out_compared = digest_without(out, ignore);
+  rep.err_compared = digest_without(err, ignore);
+}
+
+#ifdef __APPLE__
+constexpr bool kCanSample = false;
+#else
+constexpr bool kCanSample = true;
+#endif
+
+// --result: files the program writes. Digest of the whole file; JSON up to 256 KiB also by value.
+constexpr std::size_t kMaxJsonResult = 256 * 1024;
+struct ResultFile {
+  std::string path;
+  bool written = false;  // by this repetition, not left over
+  Digest digest;
+  json value;
+  std::string why_not_json;
+};
+using Stamp = std::pair<int64_t, uint64_t>;  // last write in the file system's own resolution, size
+
+std::optional<Stamp> stamp_of(const fs::path& p) {
+#ifdef _WIN32  // libstdc++'s last_write_time is in seconds there
+  WIN32_FILE_ATTRIBUTE_DATA d;
+  if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return std::nullopt;
+  const auto join = [](DWORD high, DWORD low) { return static_cast<uint64_t>(high) << 32 | low; };
+  return Stamp{static_cast<int64_t>(join(d.ftLastWriteTime.dwHighDateTime, d.ftLastWriteTime.dwLowDateTime)),
+               join(d.nFileSizeHigh, d.nFileSizeLow)};
+#else
+  struct stat st;
+  if (stat(p.c_str(), &st) != 0) return std::nullopt;
+#ifdef __APPLE__
+  const auto& t = st.st_mtimespec;
+#else
+  const auto& t = st.st_mtim;
+#endif
+  return Stamp{static_cast<int64_t>(t.tv_sec) * 1'000'000'000 + t.tv_nsec, static_cast<uint64_t>(st.st_size)};
+#endif
+}
+
+fs::path result_path(const CollectArgs& a, const std::string& name) {
+  return fs::path(std::u8string(a.cwd.begin(), a.cwd.end())) / fs::path(std::u8string(name.begin(), name.end()));
+}
+
+ResultFile read_result(const CollectArgs& a, const std::string& name, const std::optional<Stamp>& before) {
+  ResultFile r;
+  r.path = name;
+  const fs::path p = result_path(a, name);
+  const auto after = stamp_of(p);
+  if (!after) return r;
+  r.written = !before || *before != *after;
+  r.digest = digest_of(p);
+  if (!r.written || !r.digest.bytes) return r;
+  if (static_cast<uint64_t>(*r.digest.bytes) > kMaxJsonResult) {
+    r.why_not_json = "larger than 256 KiB, compared by its bytes";
+    return r;
+  }
+  std::ifstream in(p, std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (json_depth(text) > kMaxJsonDepth) {
+    r.why_not_json = "nested too deeply, compared by its bytes";
+    return r;
+  }
+  r.value = json::parse(text, nullptr, false);
+  if (r.value.is_discarded()) {
+    r.value = json();
+    r.why_not_json = "not JSON, compared by its bytes";
+  }
+  return r;
+}
+
+json to_json(const ResultFile& r) {
+  return {{"path", r.path}, {"written", r.written}, {"bytes", opt_json(r.digest.bytes)},
+          {"sha256", r.digest.sha256.empty() ? json() : json(r.digest.sha256)}, {"json", r.value}, {"why_not_json", r.why_not_json}};
+}
 
 bool is_on(std::string_view name, bool deep, const CollectArgs& a) {
   auto has = [](const std::vector<std::string>& v, std::string_view n) {
     return std::find(v.begin(), v.end(), n) != v.end();
   };
+  if (has(a.skip, name)) return false;
   if (deep) return has(a.deep, name) || has(a.deep, "all");
   return a.only.empty() || has(a.only, name);
 }
@@ -385,6 +553,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   ctx.tree.assign(1, Proc{ctx.root, 0});
   for (Collector* c : on) c->start(ctx);
 
+  Tee tee(a.tee, ctx.probe_dir + "/stdout", ctx.probe_dir + "/stderr");
   ctx.t0 = mono_ns();
   rep.t0 = ctx.t0;
   try {
@@ -423,6 +592,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
     }
   }
   rep.wall_ns = mono_ns() - ctx.t0;
+  tee.finish();  // before /proc/self/io is read
 
   ctx.final = true;
   refresh_tree(ctx);
@@ -463,8 +633,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
 
   rep.stdout_tail = tail_of(ctx.probe_dir + "/stdout", b.max_tail_bytes);
   rep.stderr_tail = tail_of(ctx.probe_dir + "/stderr", b.max_tail_bytes);
-  rep.out_digest = digest_of(ctx.probe_dir + "/stdout");
-  rep.err_digest = digest_of(ctx.probe_dir + "/stderr");
+  digest_output(rep, a, ctx.probe_dir + "/stdout", ctx.probe_dir + "/stderr");
   return rep;
 }
 #else
@@ -524,7 +693,9 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   const auto settings = collector_settings(a);
   const NativeObserve observe{interval_ns, b.max_nodes_per_kind,
                               [&](std::string_view c) { return settings.value(std::string(c), true); }};
+  Tee tee(a.tee, stdout_path, stderr_path);
   NativeExit result = run_native(a, timeout_s, stdout_path, stderr_path, &observe);
+  tee.finish();
   rep.status = result.status;
   rep.exit_code = result.exit_code;
   rep.term_signal = result.signal;
@@ -533,8 +704,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   rep.error = result.error;
   rep.stdout_tail = tail_of(stdout_path, b.max_tail_bytes);
   rep.stderr_tail = tail_of(stderr_path, b.max_tail_bytes);
-  rep.out_digest = digest_of(stdout_path);
-  rep.err_digest = digest_of(stderr_path);
+  digest_output(rep, a, stdout_path, stderr_path);
   const auto wall = static_cast<double>(rep.wall_ns) / 1e9;
   const auto cpu = result.user_s && result.system_s
                        ? std::optional<double>(*result.user_s + *result.system_s)
@@ -623,6 +793,24 @@ Output merge(std::vector<Rep>& reps) {
   return out;
 }
 
+// Stopping a thread to see where it is changes how long the program takes, so with several repetitions hot functions come
+// from one more that is not timed. Everything else of that one is dropped.
+void take_profile(Output& out, std::optional<Rep>& sampled, const std::string& why_none) {
+  constexpr std::string_view prefix = "instruction.profile.";
+  std::erase_if(out.metrics, [&](const MetricValue& m) { return m.metric.starts_with(prefix); });
+  if (!sampled || sampled->status != "ok") {
+    for (const auto& d : kMetrics)
+      if (d.id.starts_with(prefix)) out.missing(std::string(d.id), Status::Unknown, why_none);
+    return;
+  }
+  for (auto& m : sampled->out.metrics)
+    if (m.metric.starts_with(prefix)) out.metrics.push_back(std::move(m));
+  for (auto& n : sampled->out.nodes)
+    if (n.ref.kind == "function" || n.ref.kind == "dso") out.nodes.push_back(std::move(n));
+  for (auto& r : sampled->out.relations)
+    if (r.src.kind == "function") out.relations.push_back(std::move(r));
+}
+
 std::size_t cap_events(std::vector<Event>& ev, std::size_t max) {
   if (ev.size() <= max) return 0;
   const std::size_t stride = (ev.size() + max - 1) / max;
@@ -703,6 +891,11 @@ std::optional<int64_t> last_run_of(const Db& db, const CollectArgs& a) {
 json collect(Db& db, const CollectArgs& in, const Budget& b) {
   if (in.command.empty()) throw std::runtime_error("collect: missing command");
   CollectArgs a = in;
+  try {
+    const std::regex valid(a.ignore_output);
+  } catch (const std::regex_error&) {
+    throw std::runtime_error("ignore-output: not a regular expression: " + a.ignore_output);
+  }
   std::vector<std::string> notes;
   const auto collectors = collector_settings(a);
   {
@@ -710,9 +903,11 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
       for (const auto& n : *list)
         if (n != "all" && !collectors.contains(n)) throw std::runtime_error("unknown collector '" + n + "'");
   }
+  if (!(a.rtol >= 0) || !(a.atol >= 0)) throw std::invalid_argument("collect: rtol and atol must not be negative");
   const double timeout = a.timeout_s > 0 ? clamp_noted(a.timeout_s, 0.001, b.max_seconds, "timeout_s", notes)
                                          : b.max_seconds;
-  const int repeat = static_cast<int>(clamp_noted(a.repeat, 1, b.max_repeat, "repeat", notes));
+  const bool automatic = a.repeat == 0;
+  const int repeat = automatic ? b.max_repeat : static_cast<int>(clamp_noted(a.repeat, 1, b.max_repeat, "repeat", notes));
   const int interval_ms = static_cast<int>(clamp_noted(a.interval_ms, b.min_interval_ms, 60'000, "interval_ms", notes));
   std::error_code ec;
   const auto cwd = fs::absolute(a.cwd.empty() ? fs::current_path()
@@ -744,16 +939,42 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   ins.run();
   const int64_t run = db.last_id();
 
+  const bool sampling = kCanSample && is_on("profile", false, a), separate = sampling && repeat > 1;
+  CollectArgs timed = a;
+  if (separate) timed.skip = {"profile"};
+  std::size_t other = 0;  // repetitions of the run to compare with
+  if (compare_id)
+    if (const Samples s = load_samples(db, *compare_id); s.count("time.wall")) other = s.at("time.wall").size();
+
+  std::vector<std::vector<ResultFile>> results;  // per repetition
+  auto before_run = [&] {
+    std::vector<std::optional<Stamp>> s;
+    for (const auto& name : a.results) s.push_back(stamp_of(result_path(a, name)));
+    return s;
+  };
+
+  Samples samples;
+  double seconds = 0;
   std::vector<Rep> reps;
   json rep_info = json::array();
   for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
-    reps.push_back(run_once(a, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
+    const auto before = before_run();
+    reps.push_back(run_once(timed, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
+    results.emplace_back();
+    for (std::size_t k = 0; k < a.results.size(); ++k) results.back().push_back(read_result(a, a.results[k], before[k]));
+    timed.tee = false;  // the output of one run, as without wz
     const Rep& r = reps.back();
     rep_info.push_back({{"status", r.status}, {"exit_code", opt_json(r.exit_code)},
                         {"term_signal", opt_json(r.term_signal)},
                         {"wall_s", static_cast<double>(r.wall_ns) / 1e9}});
     if (r.status == "error" || r.status == "interrupted") break;
+    for (const auto& m : r.out.metrics)
+      if (m.node == run_node() && m.value && std::find(std::begin(kDeciding), std::end(kDeciding), m.metric) != std::end(kDeciding))
+        samples[m.metric].push_back(*m.value);
+    seconds += static_cast<double>(r.wall_ns) / 1e9;
+    if (automatic && (r.status != "ok" || enough(reps.size(), seconds, other))) break;
   }
+  std::erase_if(samples, [&](const auto& s) { return s.second.size() != reps.size(); });  // all repetitions or none
   const Rep& last = reps.back();
   std::string status = "ok";
   for (const Rep& r : reps)
@@ -761,6 +982,19 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
       status = r.status;
       break;
     }
+  std::optional<Rep> sampled;
+  std::string why_no_profile = "no repetition for hot functions: the timed ones ended with status " + status;
+  if (separate && status == "ok" && !g_interrupted) {
+    CollectArgs s = a;
+    s.only = {"profile"};
+    s.deep.clear();
+    s.tee = false;
+    sampled = run_once(s, b, timeout, int64_t{interval_ms} * 1'000'000, nullptr);
+    if (sampled->status != "ok") {
+      why_no_profile = "the repetition for hot functions ended with status " + sampled->status;
+      notes.push_back(why_no_profile + "; it is not timed");
+    }
+  }
   const std::string error = last.error;
   const auto exit_code = last.exit_code;
   const auto term_signal = last.term_signal;
@@ -768,21 +1002,36 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   const std::string out_tail = last.stdout_tail, err_tail = last.stderr_tail;
   const Digest out_digest = last.out_digest, err_digest = last.err_digest;
   for (const Rep& r : reps)
-    if (r.out_digest.sha256 != out_digest.sha256) {
+    if (r.out_compared.sha256 != last.out_compared.sha256) {
       notes.push_back("stdout differs across repetitions (stored digest is the last repetition's)");
       break;
     }
 
   Output out = merge(reps);
+  if (separate) take_profile(out, sampled, why_no_profile);
   const std::size_t dropped = cap_events(out.events, b.max_events);
 
-  json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", repeat},
+  json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", reps.size()},
                {"collectors", collectors},   {"user_space_only", true},  {"repetitions", rep_info},
                {"events_from_repetition", reps.size()}, {"events_dropped", dropped},
                {"no_new_privs", b.no_new_privs},         {"notes", notes}};
 #ifndef __linux__
   cond["no_new_privs"] = false;
 #endif
+  cond["samples"] = samples;
+  json result_list = json::array();
+  for (std::size_t k = 0; k < a.results.size(); ++k) {
+    const ResultFile& r = results.back()[k];
+    result_list.push_back(to_json(r));
+    if (!r.written) notes.push_back("result file '" + r.path + "' was not written by this run");
+    else if (std::any_of(results.begin(), results.end(), [&](const auto& x) { return x[k].digest.sha256 != r.digest.sha256; }))
+      notes.push_back("result file '" + r.path + "' differs across repetitions (stored: the last timed one)");
+  }
+  cond["notes"] = notes;
+  if (!a.results.empty()) cond["results"] = result_list;
+  cond["sampling"] = separate ? "separate" : sampling ? "timed" : "off";  // was the time taken while sampling?
+  if (!a.ignore_output.empty())
+    cond["output_compared"] = {{"ignore", a.ignore_output}, {"stdout", last.out_compared.sha256}, {"stderr", last.err_compared.sha256}};
   if (!error.empty()) cond["error"] = error;
   if (!setup_info.is_null()) cond["setup"] = setup_info;
 
@@ -808,6 +1057,10 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   json j = {{"view", "collect"}, {"run", run}, {"status", status}, {"exit_code", opt_json(exit_code)},
             {"term_signal", opt_json(term_signal)}, {"repeat", reps.size()}, {"notes", notes}};
   if (!error.empty()) j["error"] = error;
+  if (!result_list.empty()) {
+    j["results"] = result_list;
+    for (auto& r : j["results"]) r.erase("json");
+  }
   QueryArgs q;
   q.run = std::to_string(run);
   j["summary"] = query(db, q, b);
@@ -815,6 +1068,8 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
     DiffArgs d;
     d.a = std::to_string(*compare_id);
     d.b = std::to_string(run);
+    d.rtol = a.rtol;
+    d.atol = a.atol;
     j["diff"] = diff(db, d, b);
   }
   return j;
@@ -856,8 +1111,13 @@ std::string render_collect_brief(const json& j) {
   if (hidden_unknowns)
     s += "? " + std::to_string(hidden_unknowns) + " more unknown line(s): wz query " +
          std::to_string(j["run"].get<int64_t>()) + "\n";
+  if (j.contains("results") && !j.contains("diff"))
+    for (const auto& r : j["results"])
+      if (!r["sha256"].is_null())
+        s += "result " + r["path"].get<std::string>() + ": " + std::to_string(r["bytes"].get<int64_t>()) + " B sha256 " +
+             r["sha256"].get<std::string>().substr(0, 12) + (r["written"].get<bool>() ? "" : " (not written by this run)") + "\n";
   if (!j.contains("diff")) return s;
-  // Time and memory first, changed or not; then every regression (up to 5). Other improvements stay one diff away.
+  // What decides first, changed or not; then what else got worse (up to 3). The rest stays one diff away.
   const json& df = j["diff"];
   std::string rows;
   std::set<std::string> shown;
@@ -868,17 +1128,16 @@ std::string render_collect_brief(const json& j) {
   int worse = 0, hidden = 0;
   for (const auto& c : df["changes"]) {
     if (c["node"] == "run" && shown.count(c["metric"].get<std::string>())) continue;
-    if (c["class"] == "worse" && worse++ < 5) rows += render_change(c);
+    if (c["class"] == "worse" && worse++ < 3) rows += render_change(c);
     else if (c["class"] != "changed") ++hidden;
   }
   std::istringstream d(render_diff(df));
   for (std::string line; std::getline(d, line);) {
     if (line.rfind("diff ", 0) == 0) s += line + "\n" + rows;
-    if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0)
+    if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0 ||
+        line.rfind("result ", 0) == 0)
       s += line + "\n";
   }
-  if (df["verdict"] != "no significant change" && std::min(df["a"].value("repeat", 1), df["b"].value("repeat", 1)) == 1)
-    s += "note: compares single runs; --repeat 3 on both separates change from noise\n";
   if (hidden)
     s += "... " + std::to_string(hidden) + " more change(s): wz diff " + std::to_string(df["a"]["id"].get<int64_t>()) +
          " " + std::to_string(df["b"]["id"].get<int64_t>()) + "\n";

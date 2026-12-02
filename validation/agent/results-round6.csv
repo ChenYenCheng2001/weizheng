@@ -1,0 +1,2 @@
+task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write,output_tokens,tool_calls,wz_calls,turns,cost_usd,duration_s
+matmul,baseline,1,pass,6.60,1.003,24,295225,33609,10140,11,0,12,0.0147,109

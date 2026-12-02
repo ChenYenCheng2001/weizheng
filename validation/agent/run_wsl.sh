@@ -59,7 +59,7 @@ and whether stdout is identical. Build and measure in one shell command, e.g.:
   elif [[ $arm == wzsub ]]; then
     # Measurement delegated to the Haiku wz-measure subagent, which uses `wz run` (no MCP, no nesting).
     echo '{"mcpServers":{}}' >"$ws/.mcp.json"
-    mkdir -p "$ws/.claude/agents" && cp "$here/../../.claude/agents/wz-measure.md" "$ws/.claude/agents/"
+    mkdir -p "$ws/.claude/agents" && cp "$here/wz-measure.md" "$ws/.claude/agents/"
     # shellcheck disable=SC2016  # the wrapper's own $0/$@ must stay literal
     printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/lx" %q "$@"\n' "$wz" >"$ws/wz" && chmod +x "$ws/wz"
     tools+=(Agent)

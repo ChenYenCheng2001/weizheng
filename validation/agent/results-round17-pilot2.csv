@@ -1,0 +1,9 @@
+task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write,output_tokens,tool_calls,wz_calls,turns,cost_usd,duration_s,api_requests
+sqlparse,baseline,1,pass,8.5,na,20,246275,25764,15419,9,0,10,0.0153,92,10
+sqlparse,hf4,1,pass,8.06,na,32,480419,34061,23387,15,0,16,0.0233,167,16
+sqlparse,wz040,1,pass,8.0,na,28,395657,29371,18807,13,5,14,0.0192,123,14
+markdown,baseline,1,pass,8.06,na,12,113612,13733,4741,5,0,6,0.0063,68,6
+markdown,hf4,1,pass,7.87,na,22,251492,22387,10589,10,0,11,0.0123,82,11
+markdown,wz040,1,pass,8.15,na,22,270153,22837,11453,11,3,12,0.013,116,11
+md4c,baseline,1,pass,25.21,na,100,5727536,176365,129570,55,0,51,0.5525,763,50
+md4c,hf4,1,pass,149.12,na,100,3519623,124490,72332,52,0,51,0.2183,545,50

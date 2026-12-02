@@ -1,8 +1,8 @@
-# Install wz (weizheng) for the current user and teach Claude Code to use it. No administrator rights.
+# Install wz (weizheng) for the current user. No administrator rights.
 #   irm https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/install.ps1 | iex
-# Changes three things: the install folder, the user PATH, and the file .claude\rules\wz.md in your home folder.
+# Changes two things: the install folder and the user PATH. Agents' own files are left alone.
 # Environment: WZ_VERSION (default: latest), WZ_PREFIX (default: %LOCALAPPDATA%\weizheng),
-#   WZ_NO_PATH=1 and WZ_NO_AGENT=1 skip the last two, WZ_BASE_URL (download folder, for testing).
+#   WZ_NO_PATH=1 skips the PATH, WZ_BASE_URL (download folder, for testing).
 
 function Add-ToUserPath([string]$dir, [string]$keyName = 'Environment') {
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($keyName, $true)
@@ -56,15 +56,8 @@ function Install-Wz {
     }
     if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }
   }
-  $claude = Join-Path $HOME '.claude'
-  if ($env:WZ_NO_AGENT) { }
-  elseif (Test-Path $claude) {
-    New-Item -ItemType Directory -Force "$claude\rules" | Out-Null
-    Copy-Item "$prefix\agent\wz.md" "$claude\rules\wz.md" -Force
-    Write-Host "Claude Code will use it in every project: $claude\rules\wz.md"
-  }
-  else { Write-Host "other agents: add the text of $prefix\agent\wz.md to their instructions" }
-  Write-Host 'done. Restart your terminal and agent, then try: wz run -- whoami'
+  Write-Host 'done. Restart your terminal and agent, then tell the agent:'
+  Write-Host '  Run `wz --rules` and save what it prints in your instructions for all projects, word for word.'
 }
 
 Install-Wz

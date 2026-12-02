@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(weizheng VERSION 0.3.0 DESCRIPTION "A mirror for coding agents" LANGUAGES C CXX)
+project(weizheng VERSION 0.4.0 DESCRIPTION "A mirror for coding agents" LANGUAGES C CXX)
 
 if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE))
   message(FATAL_ERROR "weizheng supports Linux, Windows, and macOS.")
@@ -48,6 +48,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DI
                                                                 ${CMAKE_SOURCE_DIR}/schema/002_output_digest.sql)
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/schema_sql.hpp
      CONTENT "#pragma once\n#include <string_view>\nnamespace wz {\n// Index i upgrades user_version i -> i+1.\ninline constexpr std::string_view kMigrations[] = {\nR\"wzsql(@WZ_SCHEMA_001@)wzsql\",\nR\"wzsql(@WZ_SCHEMA_002@)wzsql\",\n};\n}  // namespace wz\n"
+     @ONLY)
+
+# ---- what `wz --rules` prints ----
+file(READ ${CMAKE_SOURCE_DIR}/agent/wz.md WZ_AGENT_RULES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/agent/wz.md)
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/agent_rules.hpp
+     CONTENT "#pragma once\nnamespace wz {\ninline constexpr char kAgentRules[] = R\"wzmd(@WZ_AGENT_RULES@)wzmd\";\n}  // namespace wz\n"
      @ONLY)
 
 # ---- warnings (own code only) ----

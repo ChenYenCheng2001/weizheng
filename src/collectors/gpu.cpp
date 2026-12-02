@@ -7,13 +7,16 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
 #include <array>
 #include <climits>
 #include <cmath>
+#include <cstdlib>
 #include <set>
+#include <utility>
 
 #include "collector.hpp"
 #include "nvml.hpp"
@@ -137,15 +140,24 @@ class GpuCollector final : public Collector {
     if (!nv.ok) return;
     env["nvidia_driver"] = nv.driver;
     auto& list = env["gpus"] = nlohmann::json::array();
+    auto& ids = env["gpu_uuids"] = nlohmann::json::array();  // which cards, whatever their order
     for (auto* d : nv.devs) {
-      char buf[96] = {};
+      char buf[96] = {}, id[96] = {};
       if (nv.name && nv.name(d, buf, sizeof buf) == kNvmlSuccess) list.push_back(buf);
+      if (nv.uuid && nv.uuid(d, id, sizeof id) == kNvmlSuccess) ids.push_back(id);
     }
+    for (const auto& [key, name] : {std::pair{"cuda_visible_devices", "CUDA_VISIBLE_DEVICES"}, std::pair{"cuda_device_order", "CUDA_DEVICE_ORDER"}})
+      if (const char* v = std::getenv(name)) env[key] = v;  // which of them the program may use
   }
 
   void start(const Context&) override {
     Nvml& nv = Nvml::get();
     if (!nv.ok) return;
+#ifndef _WIN32
+    char link[64];
+    const ssize_t n = readlink("/proc/self/ns/pid", link, sizeof link);
+    comparable_pids_ = n > 0 && initial_pid_namespace({link, static_cast<std::size_t>(n)});
+#endif
     devs_.resize(nv.devs.size());
     for (std::size_t i = 0; i < nv.devs.size(); ++i) {
       NvmlMemory m{};
@@ -162,7 +174,8 @@ class GpuCollector final : public Collector {
     Nvml& nv = Nvml::get();
     if (!nv.ok || ctx.final) return;
     std::set<unsigned> pids;
-    for (const Proc& p : ctx.tree) pids.insert(static_cast<unsigned>(p.pid));
+    if (comparable_pids_)
+      for (const Proc& p : ctx.tree) pids.insert(static_cast<unsigned>(p.pid));
     double proc_bytes = 0;
     for (std::size_t i = 0; i < nv.devs.size(); ++i) {
       auto* d = nv.devs[i];
@@ -255,10 +268,13 @@ class GpuCollector final : public Collector {
 #ifdef _WIN32
     else out.missing("gpu.memory.process.sampled_max", Status::Unsupported, "NVML has none under WDDM; see gpu.process.memory.*");
 #else
+    else if (!comparable_pids_)
+      out.missing("gpu.memory.process.sampled_max", Status::Unknown,
+                  "NVML's process ids belong to the initial PID namespace, and wz runs in another (a container: --pid=host)");
     else if (proc_err_) out.missing("gpu.memory.process.sampled_max", status_of(proc_err_), "per-process GPU memory: " + nv.err(proc_err_));
     else
       out.missing("gpu.memory.process.sampled_max", Status::Unknown,
-                  proc_listed_ ? "no target process in NVML process list (no GPU use, or PID namespace differs)"
+                  proc_listed_ ? "no target process in NVML process list (no GPU use)"
                                : "no sample: target ended within the first interval");
 #endif
   }
@@ -280,7 +296,7 @@ class GpuCollector final : public Collector {
   std::vector<Dev> devs_;
   std::vector<Point> series_;
   double proc_max_ = 0;
-  bool proc_matched_ = false, proc_listed_ = false;
+  bool proc_matched_ = false, proc_listed_ = false, comparable_pids_ = true;
   int proc_err_ = 0;
 };
 

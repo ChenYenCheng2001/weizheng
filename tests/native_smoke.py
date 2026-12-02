@@ -81,6 +81,46 @@ def main():
                    "import time; time.sleep(5)", code=124)["status"] == "timeout"
         assert cli("collect", "--", str(Path(tmp) / "missing.exe"), code=127)["status"] == "error"
 
+        # Hot functions come from one more run that is not timed; a single run is executed once.
+        log = Path(tmp) / "executions"
+        for repeat, executions in (("3", 4), ("1", 1)):
+            log.unlink(missing_ok=True)
+            run = cli("collect", "--repeat", repeat, "--", sys.executable, "-c",
+                      "import sys; open(sys.argv[1], 'a').write('x'); sum(range(3000000))", str(log))
+            executions = executions if sys.platform != "darwin" else int(repeat)
+            assert run["repeat"] == int(repeat) and len(log.read_text()) == executions, (run["repeat"], log.read_text())
+            hot = run["summary"].get("hot")
+            assert hot or sys.platform != "win32", run["summary"]
+            assert ("timed while sampling" in str(run["summary"])) == (repeat == "1" and sys.platform != "darwin"), run["summary"]
+
+        # --result: a file the program writes; JSON by value, and never "identical" for a file that is left over.
+        out = Path(tmp) / "out.json"
+        writer = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", str(out)]
+        for i, (text, extra, state) in enumerate((('{"loss": 0.5, "n": 3}', (), None), ('{"n": 3, "loss": 0.5}', (), "equal"),
+                                                  ('{"n": 3, "loss": 0.50001}', ("--rtol", "1e-3"), "equal"),
+                                                  ('{"n": 3, "loss": 0.9}', ("--rtol", "1e-3"), "differs"))):
+            run = cli("collect", "--label", f"result{i}", "--result", str(out), *extra,
+                      *(() if i == 0 else ("--compare", f"result{i - 1}")), "--", *writer, text)
+            assert (run["diff"]["results"][0]["state"] if i else None) == state, (i, run.get("diff", {}).get("results"))
+        left = cli("collect", "--result", str(out), "--compare", "result3", "--", sys.executable, "-c", "pass")
+        assert left["diff"]["results"][0]["state"] == "unknown", left["diff"]["results"]
+
+        # --tee: the program's bytes, once, and the report on stderr. --ignore-output: matching text does not count.
+        tee = subprocess.run([wz, "run", "--db", db, "--tee", "--repeat", "2", "--", sys.executable, "-c",
+                              "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\n'); sys.stderr.write('oops')"],
+                             capture_output=True, timeout=15)
+        assert tee.stdout == b"a\r\nb\n" and tee.stderr.startswith(b"oops") and b"\ntime " in tee.stderr, tee
+        timed = [sys.executable, "-c", "import time; print('sum 42 in', time.time_ns(), 'ns')"]
+        for label, extra in (("timed", []), ("again", ["--compare", "timed"])):
+            compared = cli("collect", "--label", label, "--ignore-output", "[0-9]+ ns", *extra, "--", *timed)
+        assert compared["diff"]["output"]["stdout"]["state"] == "differs", compared["diff"]["output"]
+        assert compared["diff"]["output"]["stdout"]["state_ignoring"] == "identical", compared["diff"]["output"]
+        wrong = subprocess.run([wz, "query", "--db", db, "last", "--node", "process", "--sort", "kernel.time"],
+                               text=True, capture_output=True, timeout=15)
+        assert wrong.returncode == 1 and "cannot sort process nodes by 'kernel.time'" in wrong.stderr, wrong
+        rules = subprocess.run([wz, "--rules"], text=True, capture_output=True, timeout=15).stdout
+        assert rules == (Path(__file__).parent.parent / "agent" / "wz.md").read_text(encoding="utf-8"), rules
+
         if sys.platform == "win32":
             commands(wz, db, Path(tmp))
         folders(wz, Path(tmp))
