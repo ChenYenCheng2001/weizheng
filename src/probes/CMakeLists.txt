@@ -30,6 +30,19 @@ find_path(WZ_CUPTI_INCLUDE cupti.h HINTS ${WZ_CUPTI_ROOT}/include $ENV{CUDA_HOME
 find_path(WZ_CUDA_INCLUDE cuda.h HINTS ${_cuda_hints})
 find_path(WZ_CRT_INCLUDE crt/host_defines.h HINTS ${_cuda_hints})
 if(WIN32)
+  # Heap probe: hooks the heap functions of ntdll with Detours; wz adds it to the program's imports.
+  set(_detours ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/detours)
+  add_library(wz_heap SHARED heap_windows.cpp heap_windows.def ${_detours}/creatwth.cpp ${_detours}/detours.cpp
+              ${_detours}/disasm.cpp ${_detours}/image.cpp ${_detours}/modules.cpp)
+  target_include_directories(wz_heap SYSTEM PRIVATE ${_detours})
+  set_target_properties(wz_heap PROPERTIES PREFIX "")
+  if(MSVC)
+    set_property(TARGET wz_heap PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  else()
+    target_link_options(wz_heap PRIVATE -static)
+  endif()
+  install(TARGETS wz_heap RUNTIME DESTINATION lib/wz LIBRARY DESTINATION lib/wz)
+
   # Windows: CUPTI is loaded at run time from the user's CUDA toolkit (or WZ_CUPTI_DLL), so headers are enough.
   if(WZ_CUPTI_INCLUDE AND WZ_CUDA_INCLUDE AND WZ_CRT_INCLUDE)
     add_library(wz_cuda SHARED cuda.cpp)

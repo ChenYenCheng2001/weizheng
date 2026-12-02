@@ -73,13 +73,17 @@ add_library(wz_core STATIC
   src/mcp/protocol.cpp src/mcp/tools.cpp)
 if(WIN32)
   target_sources(wz_core PRIVATE src/native_windows.cpp src/command_windows.cpp src/observe_windows.cpp src/perf_windows.cpp src/profile_windows.cpp
-    src/collectors/gpu.cpp src/collectors/energy.cpp src/collectors/cuda.cpp)
-  target_link_libraries(wz_core PRIVATE psapi iphlpapi dbghelp)
+    src/collectors/gpu.cpp src/collectors/energy.cpp src/collectors/cuda.cpp src/collectors/alloc.cpp)
+  # Detours (MIT, third_party/detours): starts a program with the heap probe in its imports.
+  add_library(wz_detours STATIC third_party/detours/creatwth.cpp third_party/detours/detours.cpp third_party/detours/disasm.cpp
+    third_party/detours/image.cpp third_party/detours/modules.cpp)
+  target_include_directories(wz_detours SYSTEM PUBLIC third_party/detours)
+  target_link_libraries(wz_core PRIVATE psapi iphlpapi dbghelp wz_detours)
 elseif(APPLE)
   target_sources(wz_core PRIVATE src/native_macos.cpp)
 else()
   target_sources(wz_core PRIVATE src/target.cpp
-    src/collectors/cpu.cpp src/collectors/memory.cpp src/collectors/gpu.cpp src/collectors/cuda.cpp
+    src/collectors/cpu.cpp src/collectors/memory.cpp src/collectors/alloc.cpp src/collectors/gpu.cpp src/collectors/cuda.cpp
     src/collectors/os.cpp src/collectors/io.cpp src/collectors/network.cpp src/collectors/energy.cpp
     src/collectors/instruction.cpp)
 endif()

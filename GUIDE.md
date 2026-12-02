@@ -39,7 +39,8 @@
 | NVIDIA GPU memory, utilization, power, energy | ✓ | ✓ | |
 | GPU memory and engine time of the program, any vendor | ✓ | | |
 | CPU package energy (whole system) | where the machine reports it | usually root only | |
-| Hardware counters, heap probe | | ✓ | |
+| Hardware counters | | ✓ | |
+| Heap: allocations, bytes, live peak (`--deep alloc`) | the started process only | ✓ | |
 | CUDA kernels and copies (`--deep cuda`) | with the CUDA toolkit's CUPTI | built with CUPTI only | |
 
 On Windows, 32-bit programs and programs under about 10 ms of CPU time have no hot functions.
