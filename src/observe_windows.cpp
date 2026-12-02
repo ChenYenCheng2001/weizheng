@@ -38,6 +38,8 @@ std::string utf8(std::wstring_view text) {
   return out;
 }
 
+namespace {
+
 std::vector<DWORD> job_processes(HANDLE job) {
   for (std::size_t capacity = 64; capacity <= 65536; capacity *= 4) {
     std::vector<ULONG_PTR> buffer(2 + capacity);  // header (two DWORDs) plus one slot per process
@@ -52,6 +54,76 @@ std::vector<DWORD> job_processes(HANDLE job) {
     if (GetLastError() != ERROR_MORE_DATA) break;
   }
   return {};
+}
+
+uint64_t created_at(HANDLE process) {
+  FILETIME created{}, exited{}, system{}, user{};
+  if (!process || !GetProcessTimes(process, &created, &exited, &system, &user)) return 0;
+  return uint64_t{created.dwHighDateTime} << 32 | created.dwLowDateTime;
+}
+
+}  // namespace
+
+RunProcesses::RunProcesses(HANDLE job, DWORD root) : job_(job) { add(root, 0, false); }
+
+bool RunProcesses::add(DWORD pid, DWORD parent, bool check_parent) {
+  constexpr DWORD kAccess = SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+  UniqueHandle h{OpenProcess(kAccess | PROCESS_VM_READ, FALSE, pid)};
+  if (!h) h.reset(OpenProcess(kAccess, FALSE, pid));
+  if (!h) return false;
+  BOOL in_job = FALSE;
+  if (!IsProcessInJob(h.get(), job_, &in_job)) return false;
+  // An older process with the same parent id is a child of an earlier process that had this id.
+  if (check_parent && created_at(h.get()) < created_at(seen_[parent].handle.get())) return false;
+  const std::lock_guard lock(mutex_);
+  seen_[pid] = {std::move(h), parent, {}, !in_job};
+  return true;
+}
+
+std::vector<RunProcesses::Entry> RunProcesses::scan() {
+  for (const DWORD pid : job_processes(job_))
+    if (!seen_.count(pid)) add(pid, 0, false);
+  std::vector<Entry> all, ours;
+  UniqueHandle snap{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)};
+  if (snap.get() == INVALID_HANDLE_VALUE) return ours;
+  PROCESSENTRY32W e{};
+  e.dwSize = sizeof e;
+  for (BOOL more = Process32FirstW(snap.get(), &e); more; more = Process32NextW(snap.get(), &e))
+    all.push_back({e.th32ProcessID, e.th32ParentProcessID, e.cntThreads, utf8(e.szExeFile)});
+  std::set<DWORD> refused;
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const Entry& p : all)
+      if (seen_.count(p.parent) && !seen_.count(p.pid) && p.pid && p.pid != p.parent && !refused.count(p.pid)) {
+        if (add(p.pid, p.parent, true)) grew = true;
+        else refused.insert(p.pid);
+      }
+  }
+  const std::lock_guard lock(mutex_);
+  for (Entry& p : all) {
+    const auto it = seen_.find(p.pid);
+    if (it == seen_.end()) continue;
+    it->second.parent = p.parent;
+    it->second.name = p.name;
+    ours.push_back(std::move(p));
+  }
+  return ours;
+}
+
+std::vector<DWORD> RunProcesses::running() const {
+  auto out = job_processes(job_);
+  const std::lock_guard lock(mutex_);
+  for (const auto& [pid, p] : seen_)
+    if (p.outside && WaitForSingleObject(p.handle.get(), 0) == WAIT_TIMEOUT) out.push_back(pid);
+  return out;
+}
+
+void RunProcesses::terminate_outside() const {
+  const std::lock_guard lock(mutex_);
+  for (const auto& [pid, p] : seen_) {
+    if (!p.outside || WaitForSingleObject(p.handle.get(), 0) != WAIT_TIMEOUT) continue;
+    if (UniqueHandle h{OpenProcess(PROCESS_TERMINATE, FALSE, pid)}) TerminateProcess(h.get(), 124);
+  }
 }
 
 int64_t read_tsc() {
@@ -172,7 +244,7 @@ struct JobObserver::Impl {
   CollectorPtr gpu, energy;
   std::unique_ptr<GpuProcess> gpu_process;
   int64_t samples = 0;
-  std::map<DWORD, UniqueHandle> open;  // job processes seen so far
+  RunProcesses* run = nullptr;
   std::map<DWORD, std::pair<DWORD, std::string>> procs;  // pid -> parent pid, image name
   std::map<DWORD, int64_t> first_seen;
   Stat rss, cores, threads;
@@ -193,26 +265,52 @@ struct JobObserver::Impl {
     return info;
   }
 
-  // Parent pid and image name come from one system snapshot; thread counts are part of it.
-  void snapshot(const std::set<DWORD>& pids, int64_t t) {
-    UniqueHandle snap{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)};
-    if (snap.get() == INVALID_HANDLE_VALUE) return;
-    PROCESSENTRY32W e{};
-    e.dwSize = sizeof e;
-    double n = 0;
-    for (BOOL more = Process32FirstW(snap.get(), &e); more; more = Process32NextW(snap.get(), &e)) {
-      if (!pids.count(e.th32ProcessID)) continue;
-      n += e.cntThreads;
-      procs[e.th32ProcessID] = {e.th32ParentProcessID, utf8(e.szExeFile)};
-      first_seen.try_emplace(e.th32ProcessID, t);
+  // What the processes outside the job add to its accounting. Read from their handles, so also after their exit.
+  struct Outside {
+    int64_t n = 0;
+    double user = 0, system = 0, faults = 0, peak = 0;
+    ULONG64 cycles = 0;
+    bool all_cycles = true;
+    IO_COUNTERS io{};
+    std::set<std::string> names;
+  };
+  Outside outside() const {
+    Outside o;
+    for (const auto& [pid, p] : run->seen()) {
+      if (!p.outside) continue;
+      ++o.n;
+      o.names.insert(p.name);
+      FILETIME created{}, exited{}, kernel{}, user{};
+      auto ticks = [](const FILETIME& f) { return seconds100ns(static_cast<LONGLONG>(uint64_t{f.dwHighDateTime} << 32 | f.dwLowDateTime)); };
+      if (GetProcessTimes(p.handle.get(), &created, &exited, &kernel, &user)) {
+        o.user += ticks(user);
+        o.system += ticks(kernel);
+      }
+      ULONG64 c = 0;
+      if (QueryProcessCycleTime(p.handle.get(), &c) && c > 0) o.cycles += c;
+      else o.all_cycles = false;
+      PROCESS_MEMORY_COUNTERS m{};
+      if (GetProcessMemoryInfo(p.handle.get(), &m, sizeof m)) {
+        o.faults += m.PageFaultCount;
+        o.peak = std::max(o.peak, static_cast<double>(m.PeakWorkingSetSize));
+      }
+      IO_COUNTERS io{};
+      if (GetProcessIoCounters(p.handle.get(), &io)) {
+        o.io.ReadTransferCount += io.ReadTransferCount;
+        o.io.ReadOperationCount += io.ReadOperationCount;
+        o.io.WriteTransferCount += io.WriteTransferCount;
+        o.io.WriteOperationCount += io.WriteOperationCount;
+      }
     }
-    if (n > 0) threads.add(n);
+    return o;
   }
 };
 
-JobObserver::JobObserver(HANDLE job, DWORD root_pid, const NativeObserve& what) : impl_(std::make_unique<Impl>()) {
+JobObserver::JobObserver(HANDLE job, DWORD root_pid, const NativeObserve& what, RunProcesses& processes)
+    : impl_(std::make_unique<Impl>()) {
   Impl& s = *impl_;
   s.job = job;
+  s.run = &processes;
   s.root = root_pid;
   s.what = what;
   s.ctx.root = static_cast<pid_t>(root_pid);
@@ -232,20 +330,17 @@ JobObserver::~JobObserver() = default;
 
 void JobObserver::sample(int64_t t) {
   Impl& s = *impl_;
-  const auto list = job_processes(s.job);
+  const auto found = s.run->scan();
+  const auto list = s.run->running();
   const std::set<DWORD> pids(list.begin(), list.end());
   if (pids.empty()) return;
   ++s.samples;
   double rss = 0;
   for (const DWORD pid : pids) {
-    auto it = s.open.find(pid);
-    if (it == s.open.end()) {
-      UniqueHandle h{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid)};
-      if (!h) continue;
-      it = s.open.emplace(pid, std::move(h)).first;
-    }
+    const auto it = s.run->seen().find(pid);
+    if (it == s.run->seen().end()) continue;
     PROCESS_MEMORY_COUNTERS m{};
-    if (!GetProcessMemoryInfo(it->second.get(), &m, sizeof m)) continue;
+    if (!GetProcessMemoryInfo(it->second.handle.get(), &m, sizeof m)) continue;
     rss += static_cast<double>(m.WorkingSetSize);
     s.peak_single = std::max(s.peak_single, static_cast<double>(m.PeakWorkingSetSize));
   }
@@ -260,14 +355,24 @@ void JobObserver::sample(int64_t t) {
     s.available_min = std::min(s.available_min.value_or(avail), avail);
   }
   if (const auto acc = s.accounting(); acc && t > s.last_t) {
-    const double cpu = seconds100ns(acc->BasicInfo.TotalUserTime.QuadPart + acc->BasicInfo.TotalKernelTime.QuadPart);
+    const auto o = s.outside();
+    const double cpu = seconds100ns(acc->BasicInfo.TotalUserTime.QuadPart + acc->BasicInfo.TotalKernelTime.QuadPart) + o.user + o.system;
     const double cores = (cpu - s.last_cpu) / (static_cast<double>(t - s.last_t) / 1e9);
     s.cores.add(cores);
     s.core_series.push_back({t, cores});
     s.last_cpu = cpu;
     s.last_t = t;
   }
-  if (s.on("os")) s.snapshot(pids, t);
+  if (s.on("os")) {
+    double n = 0;
+    for (const auto& p : found) {
+      if (!pids.count(p.pid)) continue;
+      n += p.threads;
+      s.procs[p.pid] = {p.parent, p.name};
+      s.first_seen.try_emplace(p.pid, t);
+    }
+    if (n > 0) s.threads.add(n);
+  }
   if (s.gpu) {
     s.ctx.tree.clear();
     for (const DWORD pid : pids) s.ctx.tree.push_back({static_cast<pid_t>(pid), 0});
@@ -283,17 +388,23 @@ void JobObserver::finish(NativeExit& r) {
     for (const char* id : ids) out.missing(id, st, why);
   };
   const auto acc = s.accounting();
+  const auto o = s.outside();
+  if (o.n > 0) {
+    std::string names;
+    for (const auto& n : o.names) names += (names.empty() ? "" : ", ") + n;
+    r.notes.push_back(names + " ran outside the job (a Microsoft Store program?): counted, but such processes that end between two samples are missed");
+  }
 
   if (s.on("cpu")) {
     if (acc) {
-      const double user = seconds100ns(acc->BasicInfo.TotalUserTime.QuadPart);
-      const double system = seconds100ns(acc->BasicInfo.TotalKernelTime.QuadPart);
+      const double user = seconds100ns(acc->BasicInfo.TotalUserTime.QuadPart) + o.user;
+      const double system = seconds100ns(acc->BasicInfo.TotalKernelTime.QuadPart) + o.system;
       std::optional<double> total = user + system;
       // One process: thread cycle counts are exact, while accounting advances in scheduler ticks (15.6 ms).
       ULONG64 cycles = 0;
       UniqueHandle root{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, s.root)};
-      if (acc->BasicInfo.TotalProcesses == 1 && root && QueryProcessCycleTime(root.get(), &cycles) && cycles > 0) {
-        if (const auto hz = tsc_hz(s.tsc0, s.ns0)) total = static_cast<double>(cycles) / *hz;
+      if (acc->BasicInfo.TotalProcesses == 1 && o.all_cycles && root && QueryProcessCycleTime(root.get(), &cycles) && cycles > 0) {
+        if (const auto hz = tsc_hz(s.tsc0, s.ns0)) total = static_cast<double>(cycles + o.cycles) / *hz;
       }
       // Accounting charges whole 15.6 ms ticks to whatever runs when they end, so it is a sample with its own error.
       constexpr double kTick = 1.0 / 64;
@@ -301,7 +412,7 @@ void JobObserver::finish(NativeExit& r) {
       const double split_error = kTick * std::sqrt(1 + ticks * user_share * (1 - user_share));
       if (*total > 0) {
         out.put("time.cpu", *total);
-        if (*total == user + system) out.metrics.back().error = kTick * std::sqrt(static_cast<double>(acc->BasicInfo.TotalProcesses));
+        if (*total == user + system) out.metrics.back().error = kTick * std::sqrt(static_cast<double>(acc->BasicInfo.TotalProcesses + o.n));
         if (r.wall_ns > 0) out.put("cpu.cores.mean", *total / (static_cast<double>(r.wall_ns) / 1e9));
       } else {
         missing({"time.cpu", "cpu.cores.mean"}, Status::Unknown, "below one CPU accounting tick (15.6 ms)");
@@ -321,6 +432,7 @@ void JobObserver::finish(NativeExit& r) {
   }
 
   if (s.on("memory")) {
+    s.peak_single = std::max(s.peak_single, o.peak);
     if (s.peak_single > 0) r.peak_rss_bytes = std::max(r.peak_rss_bytes.value_or(0), s.peak_single);
     if (s.rss.n > 0) {
       out.put("memory.rss.sampled_max", s.rss.max, {}, s.rss.n);
@@ -329,7 +441,7 @@ void JobObserver::finish(NativeExit& r) {
     } else {
       missing({"memory.rss.sampled_max", "memory.rss.sampled_mean"}, Status::Unknown, kNoSample);
     }
-    if (acc) out.put("memory.page_faults", static_cast<double>(acc->BasicInfo.TotalPageFaultCount));
+    if (acc) out.put("memory.page_faults", static_cast<double>(acc->BasicInfo.TotalPageFaultCount) + o.faults);
     missing({"memory.page_faults.major", "memory.page_faults.minor"}, Status::Unsupported,
             "Windows counts soft and hard faults of a process together [via: wz on Linux, or WPR; needs: administrator for WPR]");
     missing({"memory.swap.sampled_max"}, Status::Unsupported, "Windows reports no per-process swap");
@@ -342,10 +454,10 @@ void JobObserver::finish(NativeExit& r) {
 
   if (s.on("io")) {
     if (acc) {
-      out.put("io.read.chars", static_cast<double>(acc->IoInfo.ReadTransferCount));
-      out.put("io.read.syscalls", static_cast<double>(acc->IoInfo.ReadOperationCount));
-      out.put("io.write.chars", static_cast<double>(acc->IoInfo.WriteTransferCount));
-      out.put("io.write.syscalls", static_cast<double>(acc->IoInfo.WriteOperationCount));
+      out.put("io.read.chars", static_cast<double>(acc->IoInfo.ReadTransferCount + o.io.ReadTransferCount));
+      out.put("io.read.syscalls", static_cast<double>(acc->IoInfo.ReadOperationCount + o.io.ReadOperationCount));
+      out.put("io.write.chars", static_cast<double>(acc->IoInfo.WriteTransferCount + o.io.WriteTransferCount));
+      out.put("io.write.syscalls", static_cast<double>(acc->IoInfo.WriteOperationCount + o.io.WriteOperationCount));
     }
     missing({"io.read.bytes", "io.write.bytes"}, Status::Unsupported,
             "requested bytes are in io.*.chars [via: WPR disk I/O; needs: administrator]");
@@ -353,7 +465,7 @@ void JobObserver::finish(NativeExit& r) {
 
   if (s.on("os")) {
     out.put("os.cpu.logical", static_cast<double>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)));
-    if (acc) out.put("os.processes.observed", static_cast<double>(acc->BasicInfo.TotalProcesses));
+    if (acc) out.put("os.processes.observed", static_cast<double>(acc->BasicInfo.TotalProcesses + o.n));
     if (s.threads.n > 0) out.put("os.threads.sampled_max", s.threads.max, {}, s.threads.n);
     else missing({"os.threads.sampled_max"}, Status::Unknown, kNoSample);
     missing({"os.context_switches.voluntary", "os.context_switches.involuntary"}, Status::Unsupported,
@@ -363,7 +475,8 @@ void JobObserver::finish(NativeExit& r) {
     for (const auto& [pid, info] : s.procs) {
       if (emitted++ >= s.what.max_nodes) break;
       out.node(ref(pid), info.second + " (" + std::to_string(pid) + ")",
-               json{{"pid", pid}, {"ppid", info.first}, {"first_seen_s", static_cast<double>(s.first_seen[pid]) / 1e9}}.dump());
+               json{{"pid", pid}, {"ppid", info.first}, {"first_seen_s", static_cast<double>(s.first_seen[pid]) / 1e9},
+                    {"in_job", !s.run->seen().at(pid).outside}}.dump());
       if (pid == s.root) out.relations.push_back({ref(pid), run_node(), "part_of", "target process"});
       else if (s.procs.count(info.first))
         out.relations.push_back({ref(pid), ref(info.first), "child_of", "parent process id in a system snapshot"});

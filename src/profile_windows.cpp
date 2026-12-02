@@ -249,7 +249,7 @@ struct ThreadProfiler::Impl {
     double debt = 0;
     double due = 0;  // take a sample when debt reaches this
   };
-  HANDLE job;
+  const RunProcesses* run = nullptr;
   std::atomic<bool> stopping{false};
   std::thread worker;
   std::map<DWORD, Thread> threads;
@@ -262,7 +262,7 @@ struct ThreadProfiler::Impl {
   bool wow64 = false;
 
   void refresh() {
-    const auto list = job_processes(job);
+    const auto list = run->running();
     const std::set<DWORD> pids(list.begin(), list.end());
     if (pids.empty()) return;
     std::set<DWORD> live;
@@ -370,7 +370,7 @@ struct ThreadProfiler::Impl {
 #endif
   }
 
-  void run() {
+  void work() {
     const int64_t tsc0 = read_tsc(), ns0 = mono_ns();
     const auto hz = tsc_hz(tsc0, ns0);
     const double per_sample = hz ? *hz / 1000 * kSampleMs : 1;  // cycles; elsewhere any progress counts
@@ -409,9 +409,9 @@ struct ThreadProfiler::Impl {
   }
 };
 
-ThreadProfiler::ThreadProfiler(HANDLE job) : impl_(std::make_unique<Impl>()) {
-  impl_->job = job;
-  impl_->worker = std::thread([s = impl_.get()] { s->run(); });
+ThreadProfiler::ThreadProfiler(const RunProcesses& processes) : impl_(std::make_unique<Impl>()) {
+  impl_->run = &processes;
+  impl_->worker = std::thread([s = impl_.get()] { s->work(); });
 }
 
 ThreadProfiler::~ThreadProfiler() { stop(); }
