@@ -30,11 +30,7 @@ class CudaCollector final : public Collector {
   std::span<const std::string_view> metrics() const override { return kOwn; }
 
   void prepare(std::vector<std::string>& env, const Context& ctx) override {
-#ifdef _WIN32
-    const std::string lib = ctx.probe_lib_dir + "/wz_cuda.dll";
-#else
     const std::string lib = ctx.probe_lib_dir + "/libwz_cuda.so";
-#endif
     if (!std::filesystem::exists(lib)) {
       missing_ = "probe not built (needs the CUDA toolkit with CUPTI when building wz)";
       return;
@@ -54,7 +50,6 @@ class CudaCollector final : public Collector {
     std::map<std::string, K> kernels;
     std::map<std::string, std::array<double, 3>> copies;  // kind -> count, bytes, ns
     double active_ns = 0, dropped = 0;
-    int64_t unflushed_ns = 0;  // Windows: activity after the last flush of the probe is not counted
     int files = 0;
     std::string errors;
     for (const auto& e : std::filesystem::directory_iterator(ctx.probe_dir)) {
@@ -91,10 +86,6 @@ class CudaCollector final : public Collector {
           double u;
           in >> u;
           active_ns += u;
-        } else if (tag == "flushed") {
-          int64_t at = 0;
-          in >> at;
-          if (ctx.wall_ns > 0) unflushed_ns = std::max(unflushed_ns, ctx.t0 + ctx.wall_ns - at);
         } else if (tag == "dropped") {
           double d;
           in >> d;
@@ -151,10 +142,7 @@ class CudaCollector final : public Collector {
       out.put("cuda.memcpy.bytes", a[1], ref);
       out.put("cuda.memcpy.time", a[2] / 1e9, ref);
     }
-    std::string note = dropped > 0 ? std::to_string(static_cast<int64_t>(dropped)) + " CUPTI records dropped" : "";
-    if (unflushed_ns > 1'000'000)
-      note += (note.empty() ? "" : "; ") + std::string("a lower bound: the last ") + std::to_string(unflushed_ns / 1'000'000) +
-              " ms before the exit were not flushed (Windows flushes every 100 ms)";
+    const std::string note = dropped > 0 ? std::to_string(static_cast<int64_t>(dropped)) + " CUPTI records dropped" : "";
     for (auto [m, v] : {std::pair{"cuda.kernel.time", kns / 1e9}, {"cuda.kernel.count", kc},
                         {"cuda.memcpy.time", mns / 1e9}, {"cuda.memcpy.bytes", mb}, {"cuda.memcpy.count", mc}}) {
       out.put(m, v);

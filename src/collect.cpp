@@ -49,7 +49,6 @@ extern char** environ;
 #else
 #include "native_run.hpp"
 #ifdef _WIN32
-#include "collectors/collector.hpp"
 #include "observe_windows.hpp"
 #endif
 #endif
@@ -661,22 +660,6 @@ std::string_view metric_collector(std::string_view id) {
   return id.substr(0, id.find('.'));
 }
 
-#ifdef _WIN32
-constexpr bool kNativeCuda = true;
-std::string probe_lib_dir() {  // lib/wz next to bin, as the release archive has it
-  if (const char* p = std::getenv("WZ_PROBE_PATH"); p && *p) return p;
-  wchar_t exe[4096] = {};
-  const DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
-  const fs::path dir = fs::path(std::wstring(exe, n)).parent_path();
-  std::error_code ec;
-  for (const fs::path& cand : {dir / "../lib/wz", dir / "lib/wz", dir})
-    if (fs::exists(cand / "wz_cuda.dll", ec)) return fs::weakly_canonical(cand, ec).string();
-  return (dir / "../lib/wz").lexically_normal().string();
-}
-#else
-constexpr bool kNativeCuda = false;
-#endif
-
 fs::path make_native_temp_dir() {
   const auto temp = fs::temp_directory_path();
   std::random_device random;
@@ -709,30 +692,11 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   const auto stdout_path = temp.dir / "stdout";
   const auto stderr_path = temp.dir / "stderr";
   const auto settings = collector_settings(a);
-  NativeObserve observe{interval_ns, b.max_nodes_per_kind,
-                        [&](std::string_view c) { return settings.value(std::string(c), true); }};
-#ifdef _WIN32
-  // CUDA (deep): the probe that the CUDA driver loads, as on Linux.
-  CollectorPtr cuda;
-  Context cuda_ctx;
-  if (settings.value("cuda", false)) {
-    cuda = make_cuda_collector();
-    cuda_ctx.probe_dir = temp.dir.string();
-    cuda_ctx.probe_lib_dir = probe_lib_dir();
-    cuda_ctx.max_nodes = b.max_nodes_per_kind;
-    cuda->prepare(observe.env, cuda_ctx);
-  }
-#endif
+  const NativeObserve observe{interval_ns, b.max_nodes_per_kind,
+                              [&](std::string_view c) { return settings.value(std::string(c), true); }};
   Tee tee(a.tee, stdout_path, stderr_path);
   NativeExit result = run_native(a, timeout_s, stdout_path, stderr_path, &observe);
   tee.finish();
-#ifdef _WIN32
-  if (cuda && result.status != "error") {
-    cuda_ctx.t0 = result.started_ns;
-    cuda_ctx.wall_ns = result.wall_ns;
-    cuda->finish(cuda_ctx, result.out);
-  }
-#endif
   rep.status = result.status;
   rep.exit_code = result.exit_code;
   rep.term_signal = result.signal;
@@ -763,7 +727,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
     const auto observed = observations.find(id);
     if (rep.status == "error")
       rep.out.missing(id, Status::Unknown, "target failed to start or complete measurement");
-    else if (collector == "alloc" || (collector == "cuda" && !kNativeCuda))
+    else if (collector == "alloc" || collector == "cuda")
       rep.out.missing(id, Status::Unsupported, "deep collector '" + std::string(collector) + "' is Linux-only [via: wz on Linux or WSL]");
     else if (id != "time.wall" && !settings.value(std::string(collector), true))
       rep.out.missing(id, Status::NotCollected, "collector off (--only)");

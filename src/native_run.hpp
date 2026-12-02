@@ -13,7 +13,6 @@ struct NativeObserve {
   int64_t interval_ns = 100'000'000;
   std::size_t max_nodes = 100;                          // per node kind
   std::function<bool(std::string_view)> collector_on;  // enabled by --only
-  std::vector<std::string> env;                       // NAME=VALUE set for the target (probes)
 };
 
 struct NativeExit {

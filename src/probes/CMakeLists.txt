@@ -10,13 +10,11 @@ endif()
 find_package(Threads REQUIRED)
 
 # Heap probe: no libstdc++ runtime, so it can be preloaded into any dynamic glibc program.
-if(NOT WIN32)
-  add_library(wz_alloc SHARED allocator.cpp)
-  target_compile_options(wz_alloc PRIVATE -fno-exceptions -fno-rtti -fno-threadsafe-statics -O2)
-  set_target_properties(wz_alloc PROPERTIES LINKER_LANGUAGE C)
-  target_link_libraries(wz_alloc PRIVATE Threads::Threads)
-  install(TARGETS wz_alloc LIBRARY DESTINATION lib/wz)
-endif()
+add_library(wz_alloc SHARED allocator.cpp)
+target_compile_options(wz_alloc PRIVATE -fno-exceptions -fno-rtti -fno-threadsafe-statics -O2)
+set_target_properties(wz_alloc PROPERTIES LINKER_LANGUAGE C)
+target_link_libraries(wz_alloc PRIVATE Threads::Threads)
+install(TARGETS wz_alloc LIBRARY DESTINATION lib/wz)
 
 # CUDA probe: only when CUPTI headers and library are found (CUDA toolkit, or WZ_CUPTI_ROOT/WZ_CUDA_ROOT).
 set(WZ_CUPTI_ROOT "" CACHE PATH "Directory with include/cupti.h and lib/libcupti.so*")
@@ -29,25 +27,6 @@ find_path(WZ_CUPTI_INCLUDE cupti.h HINTS ${WZ_CUPTI_ROOT}/include $ENV{CUDA_HOME
           /usr/local/cuda/extras/CUPTI/include /usr/local/cuda/include)
 find_path(WZ_CUDA_INCLUDE cuda.h HINTS ${_cuda_hints})
 find_path(WZ_CRT_INCLUDE crt/host_defines.h HINTS ${_cuda_hints})
-if(WIN32)
-  # Windows: CUPTI is loaded at run time from the user's CUDA toolkit (or WZ_CUPTI_DLL), so headers are enough.
-  if(WZ_CUPTI_INCLUDE AND WZ_CUDA_INCLUDE AND WZ_CRT_INCLUDE)
-    add_library(wz_cuda SHARED cuda.cpp)
-    target_include_directories(wz_cuda SYSTEM PRIVATE ${WZ_CUPTI_INCLUDE} ${WZ_CUDA_INCLUDE} ${WZ_CRT_INCLUDE})
-    set_target_properties(wz_cuda PROPERTIES PREFIX "")
-    if(MSVC)
-      set_property(TARGET wz_cuda PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
-    else()
-      target_link_options(wz_cuda PRIVATE -static)
-      target_compile_options(wz_cuda PRIVATE "-D__pragma(x)=_Pragma(#x)")  # CUDA headers use MSVC's __pragma
-    endif()
-    install(TARGETS wz_cuda RUNTIME DESTINATION lib/wz LIBRARY DESTINATION lib/wz)
-    message(STATUS "wz: CUDA probe ON (CUPTI loaded at run time)")
-  else()
-    message(STATUS "wz: CUDA probe OFF (CUPTI headers not found; set WZ_CUPTI_ROOT/WZ_CUDA_ROOT)")
-  endif()
-  return()
-endif()
 find_library(WZ_CUPTI_LIB NAMES cupti libcupti.so.13 libcupti.so.12 libcupti.so.11
              HINTS ${WZ_CUPTI_ROOT}/lib ${WZ_CUPTI_ROOT}/lib64 $ENV{CUDA_HOME}/extras/CUPTI/lib64
              /usr/local/cuda/extras/CUPTI/lib64 /usr/local/cuda/lib64)

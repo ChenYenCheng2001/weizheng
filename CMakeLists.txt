@@ -73,7 +73,7 @@ add_library(wz_core STATIC
   src/mcp/protocol.cpp src/mcp/tools.cpp)
 if(WIN32)
   target_sources(wz_core PRIVATE src/native_windows.cpp src/command_windows.cpp src/observe_windows.cpp src/perf_windows.cpp src/profile_windows.cpp
-    src/collectors/gpu.cpp src/collectors/energy.cpp src/collectors/cuda.cpp)
+    src/collectors/gpu.cpp src/collectors/energy.cpp)
   target_link_libraries(wz_core PRIVATE psapi iphlpapi dbghelp)
 elseif(APPLE)
   target_sources(wz_core PRIVATE src/native_macos.cpp)
@@ -101,7 +101,7 @@ if(WZ_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 install(TARGETS wz RUNTIME DESTINATION bin)
 
-if(WZ_BUILD_PROBES AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
+if(WZ_BUILD_PROBES AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_subdirectory(src/probes)
 endif()
 
