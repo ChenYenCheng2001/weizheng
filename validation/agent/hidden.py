@@ -4,7 +4,7 @@
   hidden.py RESULTS.csv WORK_DIR     rebuilds the final source of every run and compares it with the task's original
 The judge (check.sh) runs one input. An agent that trusts a tool's "identical" may check fewer inputs itself; this says
 whether that cost correctness. One line per run on stdout (CSV), a summary per task and arm on stderr.
-A run belongs to WORK_DIR/wz-agent-<task>-<arm>.<suffix>, the suffix of its transcript."""
+A run belongs to WORK_DIR/wz-agent-<task>-<arm>.<suffix>, the suffix of its transcript, or to WORK_DIR/*/wz-agent-<task>-<arm>.<suffix>."""
 import csv
 import glob
 import json
@@ -72,7 +72,10 @@ def main():
         if not row:
             continue
         source, inputs, tolerance = TASKS[task]
-        exe = build(os.path.join(work, f"wz-agent-{task}-{arm}.{suffix}", source), f"{task}_{arm}_{suffix}", tmp)
+        ws = os.path.join(work, f"wz-agent-{task}-{arm}.{suffix}")
+        if not os.path.isdir(ws):  # from round 17 on, finished workspaces sit in a parent folder of their own
+            ws = next(iter(glob.glob(os.path.join(glob.escape(work), "*", f"wz-agent-{task}-{arm}.{suffix}"))), ws)
+        exe = build(os.path.join(ws, source), f"{task}_{arm}_{suffix}", tmp)
         wrong = [n for n in inputs if not exe or not same(reference[task][n], run(exe, n), tolerance)]
         out.writerow([task, arm, row["trial"], len(inputs) - len(wrong), len(inputs), " ".join(map(str, wrong))])
         groups.setdefault((task, arm), []).append(len(wrong))
