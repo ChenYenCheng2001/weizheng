@@ -1,0 +1,601 @@
+block,program,arm,seconds
+0,python,old default,0.7912089999881573
+0,python,plain,0.8441070999833755
+0,python,new no profile,0.800990899966564
+0,python,new default,0.9041829999769107
+0,python,old no profile,0.755395199987106
+0,native,new default,1.037862
+0,native,new no profile,1.02806
+0,native,old no profile,1.022314
+0,native,old default,1.037836
+0,native,plain,1.021809
+1,python,plain,0.8003595999907702
+1,python,new default,0.8450118000037037
+1,python,new no profile,0.7440644000307657
+1,python,old default,0.8026199000305496
+1,python,old no profile,0.766875599976629
+1,native,new no profile,1.03981
+1,native,plain,1.032943
+1,native,old no profile,1.036483
+1,native,old default,1.032776
+1,native,new default,1.043334
+2,python,old default,0.7922728999983519
+2,python,plain,0.7949894999619573
+2,python,new no profile,0.7491603000089526
+2,python,new default,0.8061557000037283
+2,python,old no profile,0.9170874000410549
+2,native,plain,1.044881
+2,native,new no profile,1.041298
+2,native,old default,1.053992
+2,native,new default,1.055355
+2,native,old no profile,1.042701
+3,python,plain,0.7925580000155605
+3,python,old default,0.7726427000015974
+3,python,new default,0.757257999968715
+3,python,old no profile,0.7610297999926843
+3,python,new no profile,0.7682395000010729
+3,native,old no profile,1.04236
+3,native,old default,1.047714
+3,native,new no profile,1.043483
+3,native,plain,1.045269
+3,native,new default,1.052915
+4,python,old no profile,0.7974678999744356
+4,python,plain,0.7451702000107616
+4,python,old default,0.8523697999771684
+4,python,new default,0.803379799996037
+4,python,new no profile,0.8516582000302151
+4,native,old no profile,1.04499
+4,native,plain,1.043226
+4,native,new no profile,1.044277
+4,native,old default,1.053936
+4,native,new default,1.050028
+5,python,new no profile,0.7787183999898843
+5,python,old default,0.7865530999843031
+5,python,new default,0.8316252999939024
+5,python,old no profile,0.8142306000227109
+5,python,plain,0.7576376000070013
+5,native,new no profile,1.05145
+5,native,new default,1.056365
+5,native,old no profile,1.049068
+5,native,plain,1.04773
+5,native,old default,1.057403
+6,python,old default,0.7985832000267692
+6,python,new default,0.8368504999671131
+6,python,new no profile,0.7616794000496157
+6,python,plain,0.9289155000005849
+6,python,old no profile,0.7624608000041917
+6,native,new no profile,1.042582
+6,native,old no profile,1.049032
+6,native,plain,1.04823
+6,native,old default,1.05541
+6,native,new default,1.05335
+7,python,old default,0.7635277000372298
+7,python,new default,0.8707854999811389
+7,python,new no profile,0.8098637999501079
+7,python,old no profile,0.7535110000171699
+7,python,plain,0.8457404000218958
+7,native,new default,1.05356
+7,native,plain,1.040447
+7,native,old default,1.05679
+7,native,old no profile,1.04096
+7,native,new no profile,1.045928
+8,python,old default,0.8383463000063784
+8,python,new no profile,0.7560531999915838
+8,python,plain,0.7963454999844544
+8,python,old no profile,0.8312724999850616
+8,python,new default,0.7564057999989018
+8,native,new default,1.053751
+8,native,old no profile,1.045347
+8,native,new no profile,1.042513
+8,native,old default,1.055434
+8,native,plain,1.041708
+9,python,old no profile,0.7999255000031553
+9,python,plain,0.8232599999755621
+9,python,old default,0.7553610000177287
+9,python,new default,1.065364399983082
+9,python,new no profile,0.7483134000212885
+9,native,new default,1.041161
+9,native,plain,1.034836
+9,native,old default,1.03555
+9,native,old no profile,1.026011
+9,native,new no profile,1.030968
+10,python,new no profile,0.7938204000238329
+10,python,new default,0.7781125000328757
+10,python,old default,0.798463899991475
+10,python,old no profile,0.7721129999845289
+10,python,plain,0.782662000041455
+10,native,old no profile,1.024798
+10,native,plain,1.033379
+10,native,new no profile,1.027022
+10,native,old default,1.043078
+10,native,new default,1.035975
+11,python,new no profile,0.7813520999625325
+11,python,plain,0.7472834999789484
+11,python,new default,0.9218237999593839
+11,python,old no profile,0.8634585000108927
+11,python,old default,0.7887838999740779
+11,native,plain,1.028305
+11,native,old no profile,1.024843
+11,native,new no profile,1.030133
+11,native,new default,1.038667
+11,native,old default,1.041077
+12,python,plain,0.7900004999828525
+12,python,new default,0.8623336000018753
+12,python,new no profile,0.7717035000096075
+12,python,old default,0.7771204999880865
+12,python,old no profile,0.7514822999946773
+12,native,old no profile,1.033084
+12,native,plain,1.038104
+12,native,new no profile,1.064715
+12,native,new default,1.042966
+12,native,old default,1.037521
+13,python,old no profile,0.8256406000000425
+13,python,plain,0.7587418000330217
+13,python,new default,0.7598304999992251
+13,python,new no profile,0.779642999987118
+13,python,old default,0.8119432000094093
+13,native,new no profile,1.02495
+13,native,old default,1.046696
+13,native,old no profile,1.043339
+13,native,new default,1.052177
+13,native,plain,1.043804
+14,python,new default,0.7984180999919772
+14,python,old no profile,0.7917763000004925
+14,python,old default,0.7534523000358604
+14,python,new no profile,0.8182900999672711
+14,python,plain,0.7856288999901153
+14,native,plain,1.046556
+14,native,old no profile,1.05011
+14,native,old default,1.056023
+14,native,new default,1.056673
+14,native,new no profile,1.045647
+15,python,old default,0.790716799965594
+15,python,old no profile,0.8924505999893881
+15,python,plain,0.7571804000181146
+15,python,new no profile,0.7596359999733977
+15,python,new default,0.8327140000183135
+15,native,new no profile,1.053618
+15,native,new default,1.053006
+15,native,plain,1.042136
+15,native,old no profile,1.046925
+15,native,old default,1.052619
+16,python,new default,0.7706651999615133
+16,python,old default,0.7631934999953955
+16,python,plain,0.8603902999893762
+16,python,old no profile,0.8685302999801934
+16,python,new no profile,0.7809078000136651
+16,native,new no profile,1.048106
+16,native,new default,1.054295
+16,native,old no profile,1.050576
+16,native,plain,1.044887
+16,native,old default,1.053363
+17,python,old default,0.7630767000373453
+17,python,plain,0.8144907000241801
+17,python,new no profile,0.7778649000101723
+17,python,old no profile,0.8148347000242211
+17,python,new default,0.7624124999856576
+17,native,plain,1.044586
+17,native,old no profile,1.043907
+17,native,new no profile,1.048081
+17,native,new default,1.05768
+17,native,old default,1.054404
+18,python,old no profile,0.7839412000030279
+18,python,plain,0.7957713999785483
+18,python,new default,0.7846286999993026
+18,python,old default,0.8133167999912985
+18,python,new no profile,0.8007820000057109
+18,native,old default,1.056297
+18,native,new default,1.055178
+18,native,old no profile,1.051469
+18,native,new no profile,1.041574
+18,native,plain,1.047815
+19,python,plain,0.8482654999825172
+19,python,new no profile,0.7625857000239193
+19,python,old no profile,0.8631107999826781
+19,python,new default,0.8402901999652386
+19,python,old default,0.8520208999980241
+19,native,old default,1.057488
+19,native,plain,1.040966
+19,native,new no profile,1.04636
+19,native,new default,1.056127
+19,native,old no profile,1.040333
+20,python,plain,0.8209274999680929
+20,python,old default,0.8323204999906011
+20,python,old no profile,0.770911299972795
+20,python,new default,0.7631382999825291
+20,python,new no profile,0.7688442000071518
+20,native,new default,1.044285
+20,native,plain,1.033058
+20,native,old no profile,1.027553
+20,native,old default,1.042008
+20,native,new no profile,1.027901
+21,python,new no profile,0.7842728000250645
+21,python,new default,0.8027942000189796
+21,python,plain,0.7950163000496104
+21,python,old default,0.7574854000122286
+21,python,old no profile,0.8254225000273436
+21,native,old no profile,1.028435
+21,native,plain,1.027203
+21,native,new default,1.039428
+21,native,new no profile,1.027508
+21,native,old default,1.035412
+22,python,new no profile,0.7899043000070378
+22,python,old default,0.8179659000015818
+22,python,new default,0.8019757000147365
+22,python,old no profile,0.7751899000140838
+22,python,plain,0.9080004999996163
+22,native,old no profile,1.025517
+22,native,plain,1.032438
+22,native,old default,1.03106
+22,native,new no profile,1.031907
+22,native,new default,1.04246
+23,python,new no profile,0.7506481999880634
+23,python,old default,0.773068799986504
+23,python,plain,0.747568599996157
+23,python,old no profile,0.7644625999964774
+23,python,new default,0.7996085999766365
+23,native,old default,1.046643
+23,native,new no profile,1.038118
+23,native,plain,1.029876
+23,native,old no profile,1.024228
+23,native,new default,1.047202
+24,python,old no profile,0.792698199977167
+24,python,new no profile,0.9856808000477031
+24,python,old default,0.8032122000004165
+24,python,new default,0.8742733999970369
+24,python,plain,0.8808763999841176
+24,native,plain,1.018338
+24,native,old no profile,1.031122
+24,native,new no profile,1.027293
+24,native,old default,1.041954
+24,native,new default,1.038751
+25,python,new no profile,0.7726106999907643
+25,python,plain,0.7798671000055037
+25,python,old default,0.7721437999862246
+25,python,new default,0.8317242999910377
+25,python,old no profile,0.7525749999913387
+25,native,plain,1.021534
+25,native,new default,1.031094
+25,native,new no profile,1.018011
+25,native,old no profile,1.015817
+25,native,old default,1.037198
+26,python,plain,0.8705316000268795
+26,python,new default,0.7440465000108816
+26,python,new no profile,0.8748694999958389
+26,python,old no profile,0.7787628999794833
+26,python,old default,0.8743436000077054
+26,native,old no profile,1.018521
+26,native,new no profile,1.020061
+26,native,old default,1.031028
+26,native,plain,1.022909
+26,native,new default,1.035499
+27,python,old no profile,0.7458406999940053
+27,python,plain,0.7423187999520451
+27,python,new default,0.7689914999646135
+27,python,old default,0.7610331999603659
+27,python,new no profile,0.7761633999762125
+27,native,new no profile,1.017848
+27,native,plain,1.016854
+27,native,new default,1.032317
+27,native,old default,1.032726
+27,native,old no profile,1.018677
+28,python,plain,0.8804849000298418
+28,python,old default,0.7504074000171386
+28,python,new no profile,0.767678500036709
+28,python,new default,0.7706117000197992
+28,python,old no profile,0.7836397999781184
+28,native,plain,1.018271
+28,native,new default,1.038559
+28,native,new no profile,1.021477
+28,native,old no profile,1.026942
+28,native,old default,1.034512
+29,python,plain,0.8367166999960318
+29,python,new default,0.9614366999594495
+29,python,old default,0.7835007000248879
+29,python,old no profile,0.8216396000352688
+29,python,new no profile,0.7938277999637648
+29,native,new default,1.031774
+29,native,old no profile,1.016254
+29,native,plain,1.016475
+29,native,new no profile,1.027891
+29,native,old default,1.029467
+30,python,plain,0.7588598000002094
+30,python,new no profile,0.7483271000091918
+30,python,new default,0.7864595000282861
+30,python,old default,0.7499386999988928
+30,python,old no profile,0.7738924999721348
+30,native,new default,1.041249
+30,native,new no profile,1.018724
+30,native,old default,1.031302
+30,native,old no profile,1.018766
+30,native,plain,1.014745
+31,python,plain,0.7409181999973953
+31,python,old no profile,0.7893735999823548
+31,python,new default,0.8204732000012882
+31,python,old default,0.8004018999636173
+31,python,new no profile,0.7453207999933511
+31,native,old no profile,1.018153
+31,native,old default,1.036669
+31,native,new no profile,1.018069
+31,native,new default,1.032937
+31,native,plain,1.022596
+32,python,old no profile,0.7787165999761783
+32,python,old default,0.867731099948287
+32,python,new no profile,1.0226245000376366
+32,python,plain,0.7650488000363111
+32,python,new default,0.7970834999578074
+32,native,old default,1.029265
+32,native,new no profile,1.016329
+32,native,new default,1.031202
+32,native,plain,1.017972
+32,native,old no profile,1.015432
+33,python,plain,0.777482399949804
+33,python,new default,0.7645812999689952
+33,python,new no profile,0.7956340000382625
+33,python,old default,0.7639502999954857
+33,python,old no profile,1.005276900017634
+33,native,new default,1.03666
+33,native,old no profile,1.023446
+33,native,plain,1.026288
+33,native,old default,1.044555
+33,native,new no profile,1.024407
+34,python,old no profile,0.7860118999960832
+34,python,new no profile,0.7751682999660261
+34,python,plain,0.8432661999831907
+34,python,old default,0.8623195000109263
+34,python,new default,0.831183800008148
+34,native,new no profile,1.030601
+34,native,plain,1.03081
+34,native,new default,1.042497
+34,native,old no profile,1.022342
+34,native,old default,1.032433
+35,python,old default,0.7625249999691732
+35,python,new default,0.781977399950847
+35,python,plain,0.7463653000304475
+35,python,new no profile,0.8010098999948241
+35,python,old no profile,0.7542644999921322
+35,native,plain,1.026047
+35,native,new no profile,1.026823
+35,native,old no profile,1.028222
+35,native,new default,1.03623
+35,native,old default,1.037438
+36,python,old no profile,0.7765195000101812
+36,python,new default,0.7621110000181943
+36,python,old default,0.8301527999574319
+36,python,plain,0.7933824000065215
+36,python,new no profile,0.7494274000055157
+36,native,new no profile,1.023664
+36,native,old no profile,1.023459
+36,native,plain,1.022869
+36,native,new default,1.033077
+36,native,old default,1.032054
+37,python,old default,0.8898133999900892
+37,python,new no profile,0.8024887000210583
+37,python,new default,0.8364448000211269
+37,python,old no profile,0.7655511000193655
+37,python,plain,0.7424366999766789
+37,native,new no profile,1.034059
+37,native,old no profile,1.028792
+37,native,plain,1.02585
+37,native,new default,1.037524
+37,native,old default,1.038786
+38,python,new no profile,0.7801310999784619
+38,python,plain,0.7454357999959029
+38,python,old default,0.7909962999983691
+38,python,new default,0.807186099991668
+38,python,old no profile,0.7570529999793507
+38,native,old no profile,1.029112
+38,native,new default,1.039318
+38,native,new no profile,1.022187
+38,native,plain,1.02725
+38,native,old default,1.03753
+39,python,old default,0.7985021999920718
+39,python,old no profile,0.7518649999983609
+39,python,plain,1.0109324000077322
+39,python,new no profile,0.9353568999795243
+39,python,new default,0.7709333000238985
+39,native,new no profile,1.029318
+39,native,old no profile,1.028242
+39,native,new default,1.040523
+39,native,old default,1.040485
+39,native,plain,1.02571
+40,python,plain,0.7871297999517992
+40,python,new default,0.8484988000127487
+40,python,old default,0.8287061000009999
+40,python,new no profile,0.7979571999749169
+40,python,old no profile,0.7963605000404641
+40,native,new default,1.040092
+40,native,plain,1.026836
+40,native,old no profile,1.022321
+40,native,old default,1.034673
+40,native,new no profile,1.02655
+41,python,plain,0.8186686999979429
+41,python,old no profile,0.9139014000538737
+41,python,new default,0.7508825999684632
+41,python,new no profile,0.7797821999993175
+41,python,old default,0.9298688999842852
+41,native,old default,1.038311
+41,native,old no profile,1.025809
+41,native,new no profile,1.024222
+41,native,new default,1.035964
+41,native,plain,1.020601
+42,python,old default,0.7608651000191458
+42,python,plain,0.7938630999997258
+42,python,new default,0.8556026999722235
+42,python,new no profile,0.764641500019934
+42,python,old no profile,0.7401932000066154
+42,native,old default,1.03645
+42,native,old no profile,1.021608
+42,native,new default,1.038427
+42,native,new no profile,1.030386
+42,native,plain,1.025067
+43,python,old default,0.7603477999800816
+43,python,old no profile,0.8671675000223331
+43,python,new no profile,0.842074100044556
+43,python,new default,0.7868480000179261
+43,python,plain,0.7861522000166588
+43,native,new default,1.039757
+43,native,old no profile,1.023823
+43,native,new no profile,1.022623
+43,native,old default,1.035072
+43,native,plain,1.022621
+44,python,plain,0.7796685000066645
+44,python,new no profile,0.8287838000105694
+44,python,old no profile,0.8350180000416003
+44,python,old default,0.8026738000335172
+44,python,new default,0.7539082000148483
+44,native,new no profile,1.027691
+44,native,old default,1.038332
+44,native,new default,1.043183
+44,native,old no profile,1.02323
+44,native,plain,1.021259
+45,python,new no profile,0.8476221000310034
+45,python,old no profile,0.7902478000032715
+45,python,plain,0.8832436999655329
+45,python,old default,0.876355100015644
+45,python,new default,0.8691652999841608
+45,native,plain,1.024103
+45,native,new default,1.039164
+45,native,new no profile,1.023797
+45,native,old no profile,1.023237
+45,native,old default,1.034403
+46,python,new default,0.8368338000145741
+46,python,old default,0.754287599993404
+46,python,old no profile,0.7697214999934658
+46,python,plain,0.7498932000016794
+46,python,new no profile,0.8138557000202127
+46,native,new default,1.03946
+46,native,old no profile,1.029795
+46,native,old default,1.038062
+46,native,plain,1.022364
+46,native,new no profile,1.023105
+47,python,new no profile,0.8141102999798022
+47,python,plain,0.7813503000070341
+47,python,old default,0.866316800005734
+47,python,new default,0.8540888000279665
+47,python,old no profile,0.9464640999794938
+47,native,plain,1.030107
+47,native,old default,1.030622
+47,native,old no profile,1.02543
+47,native,new no profile,1.023271
+47,native,new default,1.03503
+48,python,old default,0.7707120000268333
+48,python,new default,0.780691799998749
+48,python,new no profile,0.8218526000273414
+48,python,old no profile,0.7607521000318229
+48,python,plain,0.7571106000104919
+48,native,old no profile,1.031112
+48,native,new default,1.040163
+48,native,plain,1.028678
+48,native,old default,1.039308
+48,native,new no profile,1.023083
+49,python,plain,0.8162233000039123
+49,python,new default,0.7868834999972023
+49,python,old no profile,0.7496326000546105
+49,python,old default,0.7740902000223286
+49,python,new no profile,0.8062666000332683
+49,native,old no profile,1.02775
+49,native,new no profile,1.030349
+49,native,plain,1.02214
+49,native,old default,1.039296
+49,native,new default,1.037506
+50,python,old default,0.8726738000405021
+50,python,new default,0.7950162999914028
+50,python,old no profile,0.8722376999794506
+50,python,plain,0.7534700999967754
+50,python,new no profile,0.8007213000091724
+50,native,new no profile,1.025349
+50,native,old default,1.037616
+50,native,new default,1.03947
+50,native,plain,1.024017
+50,native,old no profile,1.027645
+51,python,old no profile,0.7513382000033744
+51,python,old default,0.7822919000172988
+51,python,new no profile,0.8246795000159182
+51,python,plain,0.7703618999803439
+51,python,new default,0.7602737999986857
+51,native,old no profile,1.023564
+51,native,new no profile,1.029701
+51,native,new default,1.035898
+51,native,old default,1.03981
+51,native,plain,1.027946
+52,python,new no profile,0.7538491999730468
+52,python,old no profile,0.7845253000268713
+52,python,old default,0.8539735000231303
+52,python,new default,0.754276999970898
+52,python,plain,0.753171399992425
+52,native,old default,1.03856
+52,native,new default,1.037765
+52,native,plain,1.025878
+52,native,new no profile,1.022593
+52,native,old no profile,1.022924
+53,python,plain,0.749168100010138
+53,python,new no profile,0.8148116000229493
+53,python,old no profile,0.8050446000415832
+53,python,new default,0.7555773000349291
+53,python,old default,0.7840715000056662
+53,native,old default,1.038772
+53,native,plain,1.02338
+53,native,old no profile,1.024561
+53,native,new no profile,1.024762
+53,native,new default,1.036742
+54,python,new default,0.9004882000153884
+54,python,old no profile,0.8696830000262707
+54,python,new no profile,0.7980839999509044
+54,python,old default,0.7837750000180677
+54,python,plain,0.7828791000065394
+54,native,plain,1.024121
+54,native,new default,1.03575
+54,native,old no profile,1.027904
+54,native,old default,1.043481
+54,native,new no profile,1.028444
+55,python,old no profile,0.7406403999775648
+55,python,new default,0.787899799994193
+55,python,old default,0.753633699961938
+55,python,new no profile,0.8467343999654986
+55,python,plain,0.7528753000078723
+55,native,new default,1.038126
+55,native,new no profile,1.02916
+55,native,plain,1.02393
+55,native,old no profile,1.02408
+55,native,old default,1.037669
+56,python,new no profile,0.825090900005307
+56,python,old default,0.80429209995782
+56,python,new default,0.7911750000203028
+56,python,old no profile,0.8388106999918818
+56,python,plain,0.7548458999954164
+56,native,old default,1.035437
+56,native,new default,1.041198
+56,native,old no profile,1.024023
+56,native,plain,1.022806
+56,native,new no profile,1.029692
+57,python,new no profile,0.8236332999658771
+57,python,plain,0.934399800025858
+57,python,old no profile,0.859988699958194
+57,python,old default,0.7649909000028856
+57,python,new default,0.8045385999721475
+57,native,new default,1.038796
+57,native,old no profile,1.031012
+57,native,new no profile,1.03387
+57,native,plain,1.023226
+57,native,old default,1.038883
+58,python,old default,0.760220099997241
+58,python,old no profile,0.8193920999765396
+58,python,new default,0.7931499999831431
+58,python,plain,0.9770921000163071
+58,python,new no profile,0.7953093000105582
+58,native,old default,1.037762
+58,native,new default,1.0355
+58,native,new no profile,1.021967
+58,native,plain,1.022651
+58,native,old no profile,1.023084
+59,python,new no profile,0.8384519999963231
+59,python,plain,0.809392300026957
+59,python,old default,0.8894151999847963
+59,python,old no profile,0.8892564999987371
+59,python,new default,0.7919341999804601
+59,native,new no profile,1.026452
+59,native,old no profile,1.024478
+59,native,plain,1.023007
+59,native,old default,1.033487
+59,native,new default,1.029909
