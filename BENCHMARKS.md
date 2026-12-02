@@ -6,6 +6,27 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 **Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. `pipeline` (round 15 only): seven files, 220 lines, at least 4× faster, byte-identical output, the prompt names no file. All three are by wz's side. Round 17 uses three open-source projects instead (below). Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
 
+### Round 18: the release test repeated for the fix; five of six tests hold, `hotspot` wall time does not
+
+Windows, Haiku, 80 of 80 runs, [plan](validation/agent/PREREG-round18.md) and [analysis](validation/agent/round18.py) fixed before the first run, $0.41. The build with the fix for processes outside the job (`fc00d59`) against an agent without wz and without rules, on the two tasks of round 12 with their prompts, in the harness of round 17. Every file of the plan had the same hash at the start and at the end. Rows: [results-round18.csv](validation/agent/results-round18.csv).
+
+**Valid:** no process left, a job report for every run, no slow or unended run. All 80 passed the judge and were right on every hidden input.
+
+| Mean of 20 | no wz | wz | change | 95% bootstrap interval | Holm p |
+|---|---|---|---|---|---|
+| `matmul` context tokens | 170,735 | 91,773 | −46.2% | −53.6% to −37.7% | 0.00003 |
+| `hotspot` context tokens | 145,184 | 91,463 | −37.0% | −43.9% to −29.3% | 0.00003 |
+| `matmul` API requests | 8.2 | 5.0 | −39.4% | −46.0% to −31.9% | 0.00003 |
+| `hotspot` API requests | 8.0 | 5.0 | −37.7% | −43.9% to −31.0% | 0.00003 |
+| `matmul` wall time | 116.5 s | 54.9 s | −52.9% | −72.1% to −25.0% | 0.00003 |
+| `hotspot` wall time | 35.2 s | 29.1 s | −17.3% | −36.1% to +5.9% | **0.17** |
+
+**The release rule is not met**, as all six tests have to hold. By the decision fixed before the run, no release is made from this code, and the result is published as it is. The other three parts of the rule are met: stated speedups agree with the judge in 20 of 20 runs of both tasks (no wz: 20 and 0 of 20), and passes and hidden inputs are equal.
+
+- **Why `hotspot` time, as far as can be seen (across rounds, so an indication):** the wz arm took about the same as in round 12 (mean 29.1 s against 27.7 s, median 22.5 s against 23.5 s). The arm without wz took less: 35.2 s against 45.1 s, median 29.0 s against 31.0 s; round 12 had two runs of 124 and 152 s, which its text named as part of that result. The fix changes nothing on these programs: its note did not appear in any run. So the `hotspot` wall time of round 12 is not shown to be repeatable.
+- **One `matmul` run without wz took 776 s**; the `matmul` time test holds with or without it as the interval shows.
+- Secondary, uncorrected: tool calls 7.95 to 4.45 and 7.45 to 4.9, cost −43% and −20%, output tokens −50% and −26%. `wz --help` was read in 11 of 40 wz runs.
+
 ### Round 17: valid, no saving shown on three real projects
 
 Windows, Haiku, 144 of 144 runs, [plan](validation/agent/PREREG-round17.md), amended after its six discarded pilots and fixed before the first run, [analysis](validation/agent/round17.py) likewise. The prompt gives the goal and the constraints only: it names no slow file and does not ask to measure. Every file of the plan had the same hash at the start and at the end. Rows: [results-round17.csv](validation/agent/results-round17.csv), $3.25 in total. The judge uses a plain timer and the project's tests, not wz.
