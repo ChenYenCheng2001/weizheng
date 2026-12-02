@@ -328,7 +328,10 @@ Wall time of the program under wz, median, against the same program without.
 
 | | Default collectors |
 |---|---|
-| Windows, one thread of computation that uses little memory | +0.8% (against wz with time and memory only) |
+| Windows, native loop, 1 s, little memory, timed runs of `--repeat` (not sampled) | +0.05% and +0.11% |
+| Windows, the same, a single run (sampled while timed) | +1.06% and +1.05% |
+| Windows, Python loop, 0.76 s, timed runs of `--repeat` | +0.09% and +1.80% |
+| Windows, the same, a single run | +3.19% and +2.17% |
 | Windows, `matmul`, 4 s, memory-bound | **+15%** |
 | Windows, `matmul` with its loops swapped, 0.3–0.6 s | **−29%**, not stable (see below) |
 | Windows, `hotspot`, 1 s | −1% |
@@ -336,7 +339,9 @@ Wall time of the program under wz, median, against the same program without.
 | Linux, 512 MiB of memory | +3.2% |
 | Linux, GPU | −0.7% (noise) |
 
-An earlier version of this table had only the first Windows row and said nothing about memory-bound programs.
+An earlier version of this table had only one Windows row, "+0.8%", which was measured against wz with time and memory only, not against the program without wz; the README read it as "under 1%". It also said nothing about memory-bound programs.
+
+**The four rows of loops** (2026-12-02): the v0.4.0 candidate and then the build with the fix for processes outside the job (two numbers per row), 60 blocks, each with every arm once in random order; the program times its own work, so process start is not in it; median over blocks of the ratio to the same block without wz. 95% intervals (bootstrap over blocks): native +0.84% to +1.19% for a sampled run, −0.12% to +0.27% for the others; Python −1.87% to +5.67%, noisier. The fix changes nothing measurable: −0.05% [−0.15%, +0.03%] native, −0.86% [−2.83%, +0.66%] Python. Script, program and every value: [validation/overhead](validation/overhead/windows.py). One machine; a Python whose interpreter wz cannot sample is not covered.
 
 **The three `matmul` and `hotspot` rows** are the released v0.3.0, 12 runs each in random order, against a plain timer (process creation to exit), taken after round 10 to find the cause of its wrong speedups:
 

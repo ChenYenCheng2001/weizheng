@@ -59,7 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 20 次平均，v0.4.0，Windows。「沒有 `wz`」是沒有規則、但裝有 hyperfine。計畫在第一次執行前就定好，表中每一項差異在 Holm 校正後都是 p < 0.05（`hotspot` 耗時有一部分靠兩次特別久的試跑），每一次都通過獨立驗收。`matmul` 沒有 `wz` 是 11.0 倍、有是 9.0 倍（p = 0.15）；第 9–12 輪合計，達到 11 倍以上的試跑，沒有 `wz` 是 47 次中 13 次，有是 66 次中 6 次（事後分析，p = 0.012），所以省下的時間可能有一部分是少做了優化。只有兩個小題目、一種模型、一台電腦：[方法與限制（英文）](BENCHMARKS.md)。
 
 - **準：** 每次提交都用已知答案的程式驗證。**Windows 上的已知缺陷：** 由別的程式（venv、`sh -c`、`py`）啟動的 Microsoft Store 版 Python，會跑在 `wz` 觀測範圍之外。耗時與輸出正確；CPU 時間、記憶體、熱點函式是啟動器的，而且沒有標 `?`（[詳情（英文）](BENCHMARKS.md)）。其他來源的 Python，以及不用 venv 直接 `wz run -- python`，不受影響。
-- **Windows 上的額外負擔：** 少用記憶體的計算程式慢不到 1%；吃記憶體的程式，取樣會讓時間偏差最多 +15% 到 −29%（[詳情](BENCHMARKS.md#overhead)）。`--only cpu,memory` 不取樣。
+- **Windows 上的額外負擔**（對照沒有 `wz`，60 組配對）：`--repeat` 的計時執行不取樣，原生迴圈 +0.1%、Python 迴圈 +0.1% 到 +1.8%；單次執行邊計時邊取樣，+1.1% 與 +2% 到 +3%。吃記憶體的程式，取樣會讓時間偏差最多 +15% 到 −29%（[詳情](BENCHMARKS.md#overhead)）。`--only cpu,memory` 不取樣。
 - **誠實：** 量不到的標 `?` 並寫明原因，不會當成零。
 
 支援 Windows 與 Linux，含 NVIDIA GPU：[量測範圍（英文）](GUIDE.md#what-it-records)。[Apache 2.0](LICENSE) · [使用說明（英文）](GUIDE.md) · [基準測試（英文）](BENCHMARKS.md)
