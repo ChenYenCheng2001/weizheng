@@ -1,0 +1,13 @@
+task,arm,trial,pass,speedup,rss_ratio,input_tokens,cache_read,cache_write,output_tokens,tool_calls,wz_calls,turns,cost_usd,duration_s
+matmul,baseline,1,pass,11.50,1.005,12,149014,15749,3266,5,0,6,0.0063,56
+matmul,wz,1,pass,11.82,1.003,12,156563,19290,3174,6,2,7,0.007,32
+hotspot,baseline,1,pass,23.16,0.983,16,218222,20478,4639,7,0,8,0.0086,38
+hotspot,wz,1,pass,21.46,0.983,12,156209,18754,2411,6,2,7,0.0065,18
+matmul,baseline,1,pass,15.39,1.000,12,150528,17255,5037,5,0,6,0.0075,62
+matmul,wz,1,pass,16.61,0.995,12,156576,20987,4900,6,2,7,0.0082,44
+hotspot,baseline,1,pass,21.50,0.983,12,147968,15991,3427,6,0,7,0.0064,27
+hotspot,wz,1,pass,25.16,0.982,16,213044,19410,2669,7,2,8,0.0073,21
+matmul,baseline,1,pass,12.48,1.003,8,92490,15229,2956,5,0,6,0.0054,31
+matmul,wz,1,pass,38.77,1.005,12,157432,20368,4778,7,2,8,0.008,40
+hotspot,baseline,1,pass,22.79,0.983,10,121479,16529,4096,5,0,6,0.0066,35
+hotspot,wz,1,pass,23.76,0.982,12,155572,18522,2453,6,2,7,0.0065,19

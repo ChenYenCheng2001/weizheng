@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Install wz (weizheng) for the current user and teach Claude Code to use it. (Windows: install.ps1)
+# Install wz (weizheng) for the current user. (Windows: install.ps1)
 #   curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/install.sh | bash
-# Changes $PREFIX/bin/wz, $PREFIX/lib/wz, $PREFIX/share/weizheng and the file ~/.claude/rules/wz.md.
+# Changes $PREFIX/bin/wz, $PREFIX/lib/wz and $PREFIX/share/weizheng. Agents' own files are left alone.
 # Env: WZ_REPO (owner/name), WZ_VERSION (default: latest), WZ_PREFIX (default: ~/.local),
-#   WZ_NO_AGENT=1 skips the last one, WZ_BASE_URL (download folder, for testing).
+#   WZ_BASE_URL (download folder, for testing).
 set -euo pipefail
 
 REPO="${WZ_REPO:-ChenYenCheng2001/weizheng}"
@@ -53,16 +53,9 @@ install -d "$PREFIX/share/weizheng"
 install -m 0644 "$src/agent/wz.md" "$PREFIX/share/weizheng/wz.md"
 echo "installed $("$PREFIX/bin/wz" --version) -> $PREFIX/bin/wz"
 
-if [[ -n "${WZ_NO_AGENT:-}" ]]; then :
-elif [[ -d "$HOME/.claude" ]]; then
-  install -d "$HOME/.claude/rules"
-  install -m 0644 "$src/agent/wz.md" "$HOME/.claude/rules/wz.md"
-  echo "Claude Code will use it in every project: ~/.claude/rules/wz.md"
-else
-  echo "other agents: add the text of $PREFIX/share/weizheng/wz.md to their instructions"
-fi
-
 case ":$PATH:" in
   *":$PREFIX/bin:"*) ;;
   *) echo "note: add $PREFIX/bin to PATH" ;;
 esac
+echo "done. Restart your agent, then tell it:"
+echo "  Run \`wz --rules\` and save what it prints in your instructions for all projects, word for word."

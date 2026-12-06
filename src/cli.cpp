@@ -1,11 +1,13 @@
 // CLI front end: argv -> CollectArgs/QueryArgs/DiffArgs -> the shared core -> text or JSON.
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 
+#include "agent_rules.hpp"
 #include "ops.hpp"
 
 namespace wz {
@@ -18,15 +20,21 @@ const char* const kUsage =
     "  wz collect [opts] -- CMD [ARGS...]   run CMD under observation, store one run\n"
     "  wz run [opts] -- CMD [ARGS...]       same, brief report: drop-in for `time` (exit code passes through);\n"
     "                                       compares with the last run of the same command\n"
-    "      --label L  --compare RUN (also diff against RUN)  --repeat N  --timeout S  --interval MS  --cwd DIR\n"
+    "      --label L  --compare RUN (also diff against RUN)  --repeat N|auto  --timeout S  --interval MS  --cwd DIR\n"
+    "      --repeat auto                 10 repetitions, 4 or more when they exceed 3 s, 30 s at most\n"
+    "                                    (--repeat N > 1 runs once more, not timed, for hot functions)\n"
     "      --setup 'CMD ARGS'            run once before measuring, unobserved (e.g. a build)\n"
+    "      --tee                         show CMD's own output as well; the report goes to stderr\n"
+    "      --ignore-output REGEX         matching text does not count when outputs are compared, e.g. '[0-9.]+ ms'\n"
+    "      --result FILE [--rtol R --atol A]   a file CMD writes, compared with the last run; JSON by value\n"
     "      --deep[=alloc,cuda]           deeper collectors: heap probe, CUDA kernels (default off)\n"
     "      --only cpu,memory,profile,... restrict shallow collectors (profile = hot functions)\n"
-    "  wz query [RUN]                     summary: shallow everywhere, worst branch expanded\n"
+    "  wz query [RUN]                     summary: shallow everywhere, most used resource expanded\n"
     "      --metric PREFIX  --node KIND [--sort METRIC --top N]  --trace METRIC\n"
     "      --events NAME  --output  --sql 'SELECT ...'  --defs [PREFIX]  --limit N\n"
-    "  wz diff A B [--threshold 0.05] [--node KIND] [--all]\n"
+    "  wz diff A B [--threshold 0.05] [--node KIND] [--all] [--rtol R --atol A]\n"
     "  wz mcp                             MCP server (JSON-RPC over stdio)\n"
+    "  wz --rules                         how to use wz: text for an agent to keep in its instructions\n"
     "\n"
     "  RUN: id | last | last~N | LABEL | LABEL~N     common: --db PATH (default $WZ_DB or the project's .wz/wz.db)  --json\n";
 
@@ -100,10 +108,10 @@ std::vector<std::string> setup_argv(const std::string& s) {
   return out;
 }
 
-void print(const json& j, bool as_json, std::string (*render)(const json&)) {
-  if (as_json) std::cout << j.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
-  else std::cout << render(j);
-  std::cout.flush();
+void print(const json& j, bool as_json, std::string (*render)(const json&), std::ostream& to = std::cout) {
+  if (as_json) to << j.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
+  else to << render(j);
+  to.flush();
 }
 
 int collect_cmd(Args& a, bool brief = false) {
@@ -116,15 +124,20 @@ int collect_cmd(Args& a, bool brief = false) {
       break;
     }
     if (a.peek().rfind("--", 0) != 0) break;
-    if (a.opt("--db", db) || a.opt("--label", c.label) || a.opt("--cwd", c.cwd) || a.opt("--compare", c.compare))
+    if (a.opt("--db", db) || a.opt("--label", c.label) || a.opt("--cwd", c.cwd) || a.opt("--compare", c.compare) ||
+        a.opt("--ignore-output", c.ignore_output))
       continue;
-    if (a.opt("--repeat", v)) c.repeat = number<int>(v, "--repeat");
+    if (a.opt("--result", v)) c.results.push_back(v);
+    else if (a.opt("--rtol", v)) c.rtol = number<double>(v, "--rtol");
+    else if (a.opt("--atol", v)) c.atol = number<double>(v, "--atol");
+    else if (a.opt("--repeat", v)) c.repeat = v == "auto" ? 0 : std::max(1, number<int>(v, "--repeat"));
     else if (a.opt("--timeout", v)) c.timeout_s = number<double>(v, "--timeout");
     else if (a.opt("--interval", v)) c.interval_ms = number<int>(v, "--interval");
     else if (a.opt("--only", v)) c.only = split(v);
     else if (a.opt("--setup", v)) c.setup = setup_argv(v);
     else if (a.opt("--deep", v)) c.deep = split(v);
     else if (a.flag("--deep")) c.deep = {"all"};
+    else if (a.flag("--tee")) c.tee = true;
     else if (a.flag("--json")) as_json = true;
     else throw std::invalid_argument("collect: unknown option " + a.peek());
   }
@@ -133,7 +146,7 @@ int collect_cmd(Args& a, bool brief = false) {
   if (brief && c.compare.empty()) c.compare = "same";  // zero configuration: what changed since the last time
   Db d(db);
   const json j = collect(d, c, Budget::cli());
-  print(j, as_json, brief ? render_collect_brief : render_collect);
+  print(j, as_json, brief ? render_collect_brief : render_collect, c.tee ? std::cerr : std::cout);
   const std::string st = j["status"];
   if (st == "timeout") return 124;
   if (st == "error") return j["exit_code"].is_null() ? 125 : j["exit_code"].get<int>();
@@ -178,6 +191,8 @@ int diff_cmd(Args& a) {
   while (!a.done()) {
     if (a.opt("--db", db) || a.opt("--node", dfa.node)) continue;
     if (a.opt("--threshold", v)) dfa.threshold = number<double>(v, "--threshold");
+    else if (a.opt("--rtol", v)) dfa.rtol = number<double>(v, "--rtol");
+    else if (a.opt("--atol", v)) dfa.atol = number<double>(v, "--atol");
     else if (a.opt("--top", v)) dfa.top = number<int>(v, "--top");
     else if (a.flag("--all")) dfa.all = true;
     else if (a.flag("--json")) as_json = true;
@@ -204,6 +219,10 @@ int cli_main(int argc, char** argv) {
   }
   if (a.peek() == "--version" || a.peek() == "-V") {
     std::printf("wz %s (sqlite %s)\n", WZ_VERSION, sqlite_version().c_str());
+    return 0;
+  }
+  if (a.peek() == "--rules") {
+    std::fputs(kAgentRules, stdout);
     return 0;
   }
   const std::string cmd = a.v[a.i++];

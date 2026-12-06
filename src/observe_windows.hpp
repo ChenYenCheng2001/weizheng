@@ -6,7 +6,11 @@
 #endif
 #include <windows.h>
 
+#include <map>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
 #include "native_run.hpp"
 
@@ -19,7 +23,6 @@ struct CloseHandleDeleter {
 };
 using UniqueHandle = std::unique_ptr<void, CloseHandleDeleter>;
 
-std::vector<DWORD> job_processes(HANDLE job);
 std::string utf8(std::wstring_view text);
 std::wstring wide(std::string_view text);
 
@@ -32,14 +35,44 @@ WindowsCommand resolve_command(const std::vector<std::string>& argv, const std::
 std::optional<double> tsc_hz(int64_t tsc0, int64_t ns0);  // null where thread cycle time is not the TSC
 int64_t read_tsc();
 
+// The processes of a run: those in the job, and descendants outside it. Windows starts a packaged program (such as Microsoft Store
+// Python) outside the job of the program that starts it, with all that it starts in turn. Those are found by parent id in system
+// snapshots, so one that lives shorter than the time between two snapshots is missed. Handles stay open: a process id is not reused
+// while one is, and times, memory peaks and I/O counts can be read after the exit.
+class RunProcesses {
+ public:
+  struct Process {
+    UniqueHandle handle;
+    DWORD parent = 0;
+    std::string name;  // empty until a snapshot has it
+    bool outside = false;
+  };
+  struct Entry {  // of a system snapshot
+    DWORD pid, parent, threads;
+    std::string name;
+  };
+  RunProcesses(HANDLE job, DWORD root);
+  std::vector<Entry> scan();             // what is running now; one thread at a time
+  std::vector<DWORD> running() const;    // any thread
+  void terminate_outside() const;        // any thread; the job ends the others
+  const std::map<DWORD, Process>& seen() const { return seen_; }  // from the scanning thread, or when it has ended
+
+ private:
+  bool add(DWORD pid, DWORD parent, bool check_parent);
+  HANDLE job_;
+  mutable std::mutex mutex_;  // scan() changes seen_, other threads read it
+  std::map<DWORD, Process> seen_;
+};
+
 // Statistical CPU profile: every thread that used 10 ms of CPU is stopped for a few microseconds to read its
 // instruction pointer, like Linux task-clock sampling at a lower rate. Runs on its own thread inside wz.
 class ThreadProfiler {
  public:
-  explicit ThreadProfiler(HANDLE job);
+  explicit ThreadProfiler(const RunProcesses& processes);
   ~ThreadProfiler();
   void stop();  // before the job closes; idempotent
-  void finish(Output& out, std::size_t max_nodes);
+  // cwd: Python files under it are named by their path from there, others by their file name.
+  void finish(Output& out, std::vector<std::string>& notes, std::size_t max_nodes, const std::string& cwd = {});
 
  private:
   struct Impl;
@@ -49,7 +82,7 @@ class ThreadProfiler {
 // Everything else: memory, I/O, OS facts and cores over the job; GPU, energy and network system-wide.
 class JobObserver {
  public:
-  JobObserver(HANDLE job, DWORD root_pid, const NativeObserve& what);
+  JobObserver(HANDLE job, DWORD root_pid, const NativeObserve& what, RunProcesses& processes);
   ~JobObserver();
   void sample(int64_t t_ns);        // periodic
   void finish(NativeExit& result);  // after exit, job still open

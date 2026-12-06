@@ -10,11 +10,16 @@ trap 'rm -rf "$tmp"' EXIT
 case $task in
 matmul) src=mm.cpp need_speedup=3 max_rss=1.10 ;;
 hotspot) src=scan.cpp need_speedup=5 max_rss=1000 ;;
+pipeline) src="*.cpp" need_speedup=4 max_rss=1000 ;;
+sqlparse | markdown | cjson | md4c | lexbor) "$REAL_PY" -I -B "$here/real.py" judge "$task" "$ws"; exit $? ;;
 *) echo "unknown task $task"; exit 2 ;;
 esac
 
-g++ -O2 -o "$tmp/orig" "$here/tasks/$task/$src"
-g++ -O2 -o "$tmp/new" "$ws/$src" || { echo "fail build"; exit 1; }
+# $src is unquoted on purpose: it may be a glob (several files).
+# shellcheck disable=SC2086
+g++ -O2 -o "$tmp/orig" "$here/tasks/$task/"$src
+# shellcheck disable=SC2086
+g++ -O2 -o "$tmp/new" "$ws/"$src || { echo "fail build"; exit 1; }
 
 measure() {  # median wall and peak RSS of 3 runs
   "$wz" collect --db "$tmp/j.db" --label "$1" --repeat 3 --only cpu,memory -- "$2" >/dev/null

@@ -140,6 +140,9 @@ inline void set_env(std::vector<std::string>& env, std::string_view key, const s
   env.push_back(prefix + value);
 }
 
+// NVML names processes by their id in the initial PID namespace. In any other one the same number is another process.
+inline bool initial_pid_namespace(std::string_view link) { return link == "pid:[4026531836]"; }  // PROC_PID_INIT_INO
+
 inline NodeRef device_node(unsigned index) { return {"device", "gpu:" + std::to_string(index)}; }
 
 }  // namespace wz

@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <optional>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -239,6 +241,182 @@ struct Module {
   std::string path;   // shown
 };
 
+// ---- Python: the function a sampled thread runs, read from outside while the thread is stopped ----
+// CPython 3.13 and later keep _Py_DebugOffsets at the start of _PyRuntime (an export of pythonXY.dll) for tools like
+// this one. Nothing is loaded into the process. The layout of that block changes with each minor version, so only the
+// versions listed here are read; others keep the interpreter's own functions and a note says why.
+
+struct PyLayout {  // where each offset is kept inside _Py_DebugOffsets
+  unsigned minor;
+  uint32_t interpreters_head, interp_next, threads_head, ts_next, current_frame, native_thread_id, previous, executable,
+      owner, filename, qualname, firstlineno, ustate, ulength, uascii;
+  uint8_t first_not_python;  // frame owners from here on are the interpreter's or the C stack's
+};
+constexpr PyLayout kPyLayouts[] = {
+    {13, 40, 64, 72, 168, 184, 200, 232, 240, 264, 280, 296, 312, 544, 552, 560, 3},
+    {14, 40, 64, 72, 192, 208, 224, 256, 264, 288, 320, 336, 352, 624, 632, 640, 3},
+};
+constexpr std::size_t kPyOffsetsSize = 648;
+
+template <class T>
+bool peek(HANDLE process, uint64_t address, T& out) {
+  SIZE_T n = 0;
+  return address && ReadProcessMemory(process, reinterpret_cast<const void*>(address), &out, sizeof out, &n) && n == sizeof out;
+}
+
+struct PyRuntime {
+  bool ready = false;
+  std::string note;  // why it is not read
+  uint64_t runtime = 0;
+  uint64_t interpreters_head = 0, interp_next = 0, threads_head = 0, ts_next = 0, current_frame = 0, native_thread_id = 0,
+           previous = 0, executable = 0, owner = 0, filename = 0, qualname = 0, firstlineno = 0, ustate = 0, ulength = 0,
+           uascii = 0;
+  uint8_t first_not_python = 3;
+  std::map<DWORD, uint64_t> tstate;      // thread id -> PyThreadState
+  std::map<DWORD, int> not_python;       // thread id -> samples to skip before looking again
+  std::map<uint64_t, std::string> code;  // code object -> key "file\x1fqualname\x1fline"
+};
+
+PyRuntime python_runtime(HANDLE process, uint64_t runtime) {
+  PyRuntime py;
+  unsigned char raw[kPyOffsetsSize] = {};
+  SIZE_T n = 0;
+  if (!ReadProcessMemory(process, reinterpret_cast<const void*>(runtime), raw, 24, &n) || n != 24 || std::memcmp(raw, "xdebugpy", 8) != 0) {
+    py.note = "Python older than 3.13: hot functions are the interpreter's own; Python functions need CPython 3.13 or 3.14";
+    return py;
+  }
+  uint64_t version = 0, free_threaded = 0;
+  std::memcpy(&version, raw + 8, 8);
+  std::memcpy(&free_threaded, raw + 16, 8);
+  const unsigned major = static_cast<unsigned>(version >> 24 & 0xff), minor = static_cast<unsigned>(version >> 16 & 0xff);
+  const std::string name = "Python " + std::to_string(major) + "." + std::to_string(minor);
+  const PyLayout* layout = nullptr;
+  for (const auto& l : kPyLayouts)
+    if (major == 3 && l.minor == minor) layout = &l;
+  if (!layout || free_threaded) {
+    py.note = name + (free_threaded ? " without the GIL" : "") +
+              ": hot functions are the interpreter's own; wz reads Python functions of CPython 3.13 and 3.14 with the GIL";
+    return py;
+  }
+  if (!ReadProcessMemory(process, reinterpret_cast<const void*>(runtime), raw, sizeof raw, &n) || n != sizeof raw) {
+    py.note = name + ": its debug offsets could not be read";
+    return py;
+  }
+  auto at = [&](uint32_t off) {
+    uint64_t v = 0;
+    std::memcpy(&v, raw + off, 8);
+    return v;
+  };
+  py.runtime = runtime;
+  py.interpreters_head = at(layout->interpreters_head);
+  py.interp_next = at(layout->interp_next);
+  py.threads_head = at(layout->threads_head);
+  py.ts_next = at(layout->ts_next);
+  py.current_frame = at(layout->current_frame);
+  py.native_thread_id = at(layout->native_thread_id);
+  py.previous = at(layout->previous);
+  py.executable = at(layout->executable);
+  py.owner = at(layout->owner);
+  py.filename = at(layout->filename);
+  py.qualname = at(layout->qualname);
+  py.firstlineno = at(layout->firstlineno);
+  py.ustate = at(layout->ustate);
+  py.ulength = at(layout->ulength);
+  py.uascii = at(layout->uascii);
+  py.first_not_python = layout->first_not_python;
+  py.ready = true;
+  return py;
+}
+
+// A str object as UTF-8; compact strings only, which code objects hold.
+std::optional<std::string> py_text(HANDLE process, const PyRuntime& py, uint64_t object) {
+  uint32_t state = 0;
+  uint64_t length = 0;
+  if (!peek(process, object + py.ustate, state) || !peek(process, object + py.ulength, length) || length > 4096) return std::nullopt;
+  const unsigned kind = state >> 2 & 7, compact = state >> 5 & 1, ascii = state >> 6 & 1;
+  if (!compact || (kind != 1 && kind != 2 && kind != 4)) return std::nullopt;
+  const uint64_t data = object + py.uascii + (ascii ? 0 : 16);  // PyCompactUnicodeObject adds utf8_length and utf8
+  std::vector<unsigned char> raw(static_cast<std::size_t>(length) * kind);
+  SIZE_T n = 0;
+  if (!raw.empty() && (!ReadProcessMemory(process, reinterpret_cast<const void*>(data), raw.data(), raw.size(), &n) || n != raw.size()))
+    return std::nullopt;
+  std::wstring wide;
+  for (std::size_t i = 0; i < length; ++i) {
+    uint32_t c = 0;
+    std::memcpy(&c, raw.data() + i * kind, kind);
+    if (c >= 0x10000) {
+      c -= 0x10000;
+      wide += static_cast<wchar_t>(0xD800 + (c >> 10));
+      wide += static_cast<wchar_t>(0xDC00 + (c & 0x3FF));
+    } else {
+      wide += static_cast<wchar_t>(c);
+    }
+  }
+  return utf8(wide);
+}
+
+// The code object of the innermost Python frame of a stopped thread, with its name read on first sight; 0 = none.
+uint64_t python_code(HANDLE process, PyRuntime& py, DWORD tid) {
+  if (auto skip = py.not_python.find(tid); skip != py.not_python.end() && skip->second-- > 0) return 0;
+  uint64_t ts = 0;
+  uint32_t id = 0;
+  if (auto it = py.tstate.find(tid); it != py.tstate.end() && peek(process, it->second + py.native_thread_id, id) && id == tid) {
+    ts = it->second;
+  } else {
+    py.tstate.erase(tid);
+    uint64_t interp = 0;
+    peek(process, py.runtime + py.interpreters_head, interp);
+    for (int i = 0; interp && !ts && i < 64; ++i) {
+      uint64_t t = 0;
+      peek(process, interp + py.threads_head, t);
+      for (int k = 0; t && k < 4096; ++k) {
+        if (peek(process, t + py.native_thread_id, id) && id == tid) {
+          ts = t;
+          break;
+        }
+        if (!peek(process, t + py.ts_next, t)) break;
+      }
+      if (!peek(process, interp + py.interp_next, interp)) break;
+    }
+    if (!ts) {
+      py.not_python[tid] = 50;  // a thread of its own, such as one of a library: look again later
+      return 0;
+    }
+    py.tstate[tid] = ts;
+    py.not_python.erase(tid);
+  }
+  uint64_t frame = 0;
+  peek(process, ts + py.current_frame, frame);
+  for (int i = 0; frame && i < 32; ++i) {
+    uint8_t owner = 0;
+    uint64_t code = 0;
+    if (!peek(process, frame + py.owner, owner) || !peek(process, frame + py.executable, code)) return 0;
+    code &= ~uint64_t{7};  // a tagged reference from 3.14 on
+    if (owner < py.first_not_python && code) {
+      if (!py.code.count(code)) {
+        uint64_t file = 0, name = 0;
+        int32_t line = 0;
+        if (!peek(process, code + py.filename, file) || !peek(process, code + py.qualname, name) || !peek(process, code + py.firstlineno, line))
+          return 0;
+        const auto f = py_text(process, py, file), q = py_text(process, py, name);
+        if (!f || !q) return 0;
+        py.code[code] = *f + "\x1f" + *q + "\x1f" + std::to_string(line);
+      }
+      return code;
+    }
+    if (!peek(process, frame + py.previous, frame)) return 0;
+  }
+  return 0;
+}
+
+bool is_python_dll(const std::string& path) {
+  std::string base = path.substr(path.find_last_of("\\/") + 1);
+  for (auto& c : base) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (base.size() < 12 || base.compare(0, 7, "python3") != 0 || base.compare(base.size() - 4, 4, ".dll") != 0) return false;
+  const std::string mid = base.substr(7, base.size() - 11);  // "13", "14t"
+  return !mid.empty() && std::all_of(mid.begin(), mid.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) || c == 't'; });
+}
+
 }  // namespace
 
 struct ThreadProfiler::Impl {
@@ -249,7 +427,7 @@ struct ThreadProfiler::Impl {
     double debt = 0;
     double due = 0;  // take a sample when debt reaches this
   };
-  HANDLE job;
+  const RunProcesses* run = nullptr;
   std::atomic<bool> stopping{false};
   std::thread worker;
   std::map<DWORD, Thread> threads;
@@ -258,11 +436,14 @@ struct ThreadProfiler::Impl {
   std::map<std::pair<DWORD, uint64_t>, Module> modules;  // (pid, base)
   std::map<std::pair<std::string, uint32_t>, uint64_t> counts;  // (module path, rva)
   std::map<std::string, std::wstring> files;
+  std::map<DWORD, PyRuntime> python;                     // pid, once its pythonXY.dll was sampled
+  std::map<std::string, uint64_t> py_counts;             // "file\x1fqualname\x1fline"
+  std::set<std::string> notes;
   uint64_t total = 0, outside = 0;
   bool wow64 = false;
 
   void refresh() {
-    const auto list = job_processes(job);
+    const auto list = run->running();
     const std::set<DWORD> pids(list.begin(), list.end());
     if (pids.empty()) return;
     std::set<DWORD> live;
@@ -332,6 +513,7 @@ struct ThreadProfiler::Impl {
         base = reinterpret_cast<uint64_t>(info.AllocationBase);
         if (!modules.count({pid, base})) {
           wchar_t name[2048] = {};
+          // pythonXY.dll: find _PyRuntime among its exports, so that later samples can read the Python function.
           Module m;
           if (DWORD n = GetModuleFileNameExW(h, static_cast<HMODULE>(info.AllocationBase), name, 2048)) {
             m.file.assign(name, n);
@@ -340,8 +522,18 @@ struct ThreadProfiler::Impl {
             m.file = L"\\\\?\\GLOBALROOT" + std::wstring(name, k);
             m.path = utf8({name, k});
           }
-          if (m.path.empty()) base = 0;
-          else modules[{pid, base}] = std::move(m);
+          if (m.path.empty()) {
+            base = 0;
+          } else {
+            if (is_python_dll(m.path) && !python.count(pid)) {
+              const Image img = load_image(m.file);
+              for (const auto& [rva, export_name] : img.exports)
+                if (export_name == "_PyRuntime") python[pid] = python_runtime(h, base + rva);
+              if (!python.count(pid)) python[pid].note = "Python: no _PyRuntime among the exports of " + m.path;
+              if (!python[pid].ready) notes.insert(python[pid].note);
+            }
+            modules[{pid, base}] = std::move(m);
+          }
         }
       }
       it = bases.emplace(key, base).first;
@@ -356,21 +548,25 @@ struct ThreadProfiler::Impl {
     ++counts[{m.path, static_cast<uint32_t>(ip - it->second)}];
   }
 
-  static uint64_t instruction_pointer(HANDLE thread) {
-    if (SuspendThread(thread) == static_cast<DWORD>(-1)) return 0;
+  // The instruction pointer of a thread, and the code object of its Python function where there is one.
+  std::pair<uint64_t, uint64_t> where(DWORD tid, const Thread& t) {
+    if (SuspendThread(t.handle.get()) == static_cast<DWORD>(-1)) return {0, 0};
     alignas(16) CONTEXT c{};
     c.ContextFlags = CONTEXT_CONTROL;
-    const BOOL ok = GetThreadContext(thread, &c);
-    ResumeThread(thread);
-    if (!ok) return 0;
+    const BOOL ok = GetThreadContext(t.handle.get(), &c);
+    uint64_t code = 0;
+    if (ok)
+      if (auto py = python.find(t.pid); py != python.end() && py->second.ready) code = python_code(process(t.pid), py->second, tid);
+    ResumeThread(t.handle.get());
+    if (!ok) return {0, 0};
 #if defined(_M_ARM64) || defined(__aarch64__)
-    return c.Pc;
+    return {c.Pc, code};
 #else
-    return c.Rip;
+    return {c.Rip, code};
 #endif
   }
 
-  void run() {
+  void work() {
     const int64_t tsc0 = read_tsc(), ns0 = mono_ns();
     const auto hz = tsc_hz(tsc0, ns0);
     const double per_sample = hz ? *hz / 1000 * kSampleMs : 1;  // cycles; elsewhere any progress counts
@@ -379,7 +575,7 @@ struct ThreadProfiler::Impl {
     // Random moments: a fixed period locks onto loops of a similar period and then sees one side of them too often.
     std::minstd_rand random(static_cast<unsigned>(ns0));
     std::uniform_real_distribution<double> unit(0, 1);
-    std::vector<Thread*> due;
+    std::vector<std::pair<DWORD, Thread*>> due;
     while (!stopping) {
       if (const int64_t now = mono_ns(); now >= next_refresh) {
         refresh();
@@ -395,12 +591,19 @@ struct ThreadProfiler::Impl {
         if (t.debt < t.due) continue;
         t.debt -= t.due;
         t.due = per_sample * (0.5 + unit(random));  // one period on average
-        due.push_back(&t);
+        due.push_back({tid, &t});
       }
       if (!due.empty())  // the timer only moves in steps of 0.5 ms
         for (const int64_t until = mono_ns() + static_cast<int64_t>(unit(random) * 500'000); mono_ns() < until;) {}
-      for (Thread* t : due)
-        if (const uint64_t ip = instruction_pointer(t->handle.get())) attribute(t->pid, ip);
+      for (const auto& [tid, t] : due) {
+        const auto [ip, code] = where(tid, *t);
+        if (code) {  // the Python function; the interpreter's own function under it is left out
+          ++total;
+          ++py_counts[python[t->pid].code[code]];
+        } else if (ip) {
+          attribute(t->pid, ip);
+        }
+      }
       LARGE_INTEGER wake{};
       wake.QuadPart = -5'000 - static_cast<LONGLONG>(unit(random) * 20'000);  // 0.5 to 2.5 ms, rounded up
       if (timer && SetWaitableTimer(timer.get(), &wake, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer.get(), 10);
@@ -409,9 +612,9 @@ struct ThreadProfiler::Impl {
   }
 };
 
-ThreadProfiler::ThreadProfiler(HANDLE job) : impl_(std::make_unique<Impl>()) {
-  impl_->job = job;
-  impl_->worker = std::thread([s = impl_.get()] { s->run(); });
+ThreadProfiler::ThreadProfiler(const RunProcesses& processes) : impl_(std::make_unique<Impl>()) {
+  impl_->run = &processes;
+  impl_->worker = std::thread([s = impl_.get()] { s->work(); });
 }
 
 ThreadProfiler::~ThreadProfiler() { stop(); }
@@ -421,9 +624,10 @@ void ThreadProfiler::stop() {
   if (impl_->worker.joinable()) impl_->worker.join();
 }
 
-void ThreadProfiler::finish(Output& out, std::size_t max_nodes) {
+void ThreadProfiler::finish(Output& out, std::vector<std::string>& notes, std::size_t max_nodes, const std::string& cwd) {
   stop();
   Impl& s = *impl_;
+  for (const auto& n : s.notes) notes.push_back(n);
   constexpr const char* kAll[] = {"instruction.profile.samples", "instruction.profile.self_ratio",
                                   "instruction.profile.unresolved_ratio"};
   if (s.total == 0) {
@@ -451,6 +655,7 @@ void ThreadProfiler::finish(Output& out, std::size_t max_nodes) {
     if (sym == kNoSymbol) unresolved += n;
     funcs[{path, sym}] += n;
   }
+  for (const auto& [key, n] : s.py_counts) funcs[{"\x1fpython", key}] += n;  // file, qualname, first line
   const auto total = static_cast<double>(s.total);
   out.put("instruction.profile.samples", total);
   out.put("instruction.profile.unresolved_ratio", static_cast<double>(unresolved) / total);
@@ -465,11 +670,36 @@ void ThreadProfiler::finish(Output& out, std::size_t max_nodes) {
       continue;
     }
     const auto& [path, sym] = k;
-    const std::string base = path.substr(path.find_last_of("\\/") + 1);
-    const NodeRef f{"function", path + "!" + sym}, d{"dso", path};
-    out.node(f, sym == kNoSymbol ? "[" + base + "] (no symbol)" : pretty(sym), json{{"dso", path}, {"symbol", sym}}.dump());
-    out.node(d, base, json{{"path", path}}.dump());
-    out.relations.push_back({f, d, "part_of", sym == kNoSymbol ? "address in image, no symbol" : "symbols of the image"});
+    NodeRef f;
+    if (path == "\x1fpython") {
+      const auto a = sym.find('\x1f'), b = sym.rfind('\x1f');
+      const std::string file = sym.substr(0, a), qualname = sym.substr(a + 1, b - a - 1), line = sym.substr(b + 1);
+      std::string base = file.substr(file.find_last_of("\\/") + 1);
+      auto folded = [](std::string p) {  // Windows paths compare without case and with either slash
+        for (auto& c : p) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return p;
+      };
+      if (std::string dir = folded(cwd); !dir.empty()) {
+        if (dir.back() != '/') dir += '/';
+        if (const std::string full = folded(file); full.size() > dir.size() && full.compare(0, dir.size(), dir) == 0) {
+          base = file.substr(dir.size());
+          for (auto& c : base) c = c == '\\' ? '/' : c;
+        }
+      }
+      f = {"function", "python:" + file + "!" + qualname + ":" + line};
+      const NodeRef d{"dso", file};
+      out.node(f, qualname + " (" + base + ":" + line + ")",
+               json{{"dso", file}, {"symbol", qualname}, {"line", std::atoi(line.c_str())}, {"language", "python"}}.dump());
+      out.node(d, base, json{{"path", file}}.dump());
+      out.relations.push_back({f, d, "part_of", "code object of the innermost Python frame of the sampled thread"});
+    } else {
+      const std::string base = path.substr(path.find_last_of("\\/") + 1);
+      f = {"function", path + "!" + sym};
+      const NodeRef d{"dso", path};
+      out.node(f, sym == kNoSymbol ? "[" + base + "] (no symbol)" : pretty(sym), json{{"dso", path}, {"symbol", sym}}.dump());
+      out.node(d, base, json{{"path", path}}.dump());
+      out.relations.push_back({f, d, "part_of", sym == kNoSymbol ? "address in image, no symbol" : "symbols of the image"});
+    }
     out.put("instruction.profile.samples", static_cast<double>(n), f);
     out.put("instruction.profile.self_ratio", static_cast<double>(n) / total, f);
   }

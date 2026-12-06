@@ -38,7 +38,7 @@ json mcp_tool_list() {
       {{{"name", "collect"},
         {"description",
          "Run a command under native observation (time, CPU, memory, GPU, I/O, PMU, ...) and store it as a run. "
-         "Returns every resource shallowly with the most severe one expanded; unknowns are explicit."},
+         "Returns every resource shallowly with the most used one expanded; unknowns are explicit."},
         {"inputSchema",
          schema({{"command", {{"type", "array"}, {"items", {{"type", "string"}}}, {"minItems", 1},
                               {"description", "argv, executed without a shell; use [\"sh\",\"-c\",\"...\"] if needed"}}},
@@ -50,8 +50,14 @@ json mcp_tool_list() {
                  {"compare", {{"type", "string"},
                               {"description", "run to diff against in the same call (e.g. 'baseline'); "
                                               "includes whether stdout is byte-identical"}}},
+                 {"ignore_output", {{"type", "string"},
+                                    {"description", "regex; matching text does not count when outputs are compared"}}},
+                 {"result", {{"type", "array"}, {"items", {{"type", "string"}}},
+                             {"description", "files the command writes, compared between runs; JSON by value"}}},
+                 {"rtol", {{"type", "number"}, {"minimum", 0}}},
+                 {"atol", {{"type", "number"}, {"minimum", 0}}},
                  {"cwd", {{"type", "string"}}},
-                 {"repeat", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10}, {"description", "mean ± stddev"}}},
+                 {"repeat", {{"type", "integer"}, {"minimum", 0}, {"maximum", 10}, {"description", "timed repetitions, plus one for hot functions; 0 = automatic, up to 10"}}},
                  {"timeout_s", {{"type", "number"}, {"description", "per repetition, max 600"}}},
                  {"interval_ms", {{"type", "integer"}, {"minimum", 20}, {"description", "sampling interval, default 100"}}},
                  {"deep", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"alloc", "cuda", "all"}}}},
@@ -89,6 +95,8 @@ json mcp_tool_list() {
                  {"node", {{"type", "string"}, {"description", "compare nodes of this kind (e.g. function, kernel)"}}},
                  {"top", {{"type", "integer"}, {"minimum", 1}}},
                  {"all", {{"type", "boolean"}}},
+                 {"rtol", {{"type", "number"}, {"minimum", 0}, {"description", "result files: numbers this close count as equal"}}},
+                 {"atol", {{"type", "number"}, {"minimum", 0}}},
                  {"format", kFormat}},
                 {"a", "b"})}}});
 }
@@ -108,7 +116,11 @@ json mcp_call_tool(std::unique_ptr<Db>& db, const std::string& db_path, const js
       c.label = arg<std::string>(a, "label", "");
       c.compare = arg<std::string>(a, "compare", "");
       c.setup = arg<std::vector<std::string>>(a, "setup", {});
+      c.ignore_output = arg<std::string>(a, "ignore_output", "");
       c.cwd = arg<std::string>(a, "cwd", "");
+      c.results = arg<std::vector<std::string>>(a, "result", {});
+      c.rtol = arg<double>(a, "rtol", 0);
+      c.atol = arg<double>(a, "atol", 0);
       c.repeat = arg<int>(a, "repeat", 1);
       c.timeout_s = arg<double>(a, "timeout_s", 0);
       c.interval_ms = arg<int>(a, "interval_ms", 100);
@@ -140,6 +152,8 @@ json mcp_call_tool(std::unique_ptr<Db>& db, const std::string& db_path, const js
       d.node = arg<std::string>(a, "node", "");
       d.top = arg<int>(a, "top", 10);
       d.all = arg<bool>(a, "all", false);
+      d.rtol = arg<double>(a, "rtol", 0);
+      d.atol = arg<double>(a, "atol", 0);
       out = diff(*db, d, b);
       render = render_diff;
     } else {

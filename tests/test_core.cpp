@@ -2,18 +2,24 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "collectors/collector.hpp"
+#include "json_compare.hpp"
 #include "metrics.hpp"
 #include "ops.hpp"
+#include "stats.hpp"
 #include "schema_sql.hpp"
 
 using namespace wz;
@@ -99,6 +105,11 @@ static int64_t synthetic_run(Db& db, const char* label, std::vector<std::tuple<c
   return run;
 }
 
+static bool db_has_runs(const Db& db) {
+  Stmt s = db.prepare("SELECT count(*) FROM runs");
+  return s.step() && s.i64(0) > 0;
+}
+
 static void selectors_and_diff() {
   Db db(temp_db());
   const int64_t a = synthetic_run(db, "base", {{"time.wall", 2.0, "ok"}, {"memory.rss.peak", 100e6, "ok"},
@@ -164,7 +175,7 @@ static void attribution_and_headline() {
   cpu_run("cpu_base", 2.0, 96.8, 0.0001, 0);
   cpu_run("cpu_cand", 1.0, 4.8, 0.004, 60.8 * mib);  // another process moved the device
   const json s = summary_of("cpu_base");
-  CHECK(!gpu_group(s).contains("severity") && gpu_group(s)["attribution"] == "device-wide");
+  CHECK(!gpu_group(s).contains("share") && gpu_group(s)["attribution"] == "device-wide");
   CHECK(!s.contains("expanded") || s["expanded"]["group"] != "gpu");
   CHECK(render_query(s).find("gpu (device-wide, no target use seen)") != std::string::npos);
 
@@ -188,7 +199,7 @@ static void attribution_and_headline() {
   synthetic_run(db, "wddm_used", {{"time.wall", 1.0, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
                                   {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
                                   {"gpu.process.memory.dedicated.sampled_max", 20 * mib, "ok"}});
-  CHECK(gpu_group(summary_of("wddm_used")).contains("severity"));
+  CHECK(gpu_group(summary_of("wddm_used")).contains("share"));
 
   // Ratios never decide: a faster program with a worse branch miss ratio and IPC is an improvement.
   synthetic_run(db, "ratio_base", {{"time.wall", 2.0, "ok"}, {"instruction.ipc", 1.2, "ok"},
@@ -199,15 +210,201 @@ static void attribution_and_headline() {
   d.b = "ratio_cand";
   CHECK(diff(db, d, Budget::cli())["verdict"] == "improvement");
 
-  // A target that does use the GPU keeps severity, expansion and GPU regressions.
+  // A target that does use the GPU keeps its share, expansion and GPU regressions.
   cpu_run("gpu_base", 1.0, 5, 0, 655 * mib);
   cpu_run("gpu_cand", 1.0, 50, 0, 655 * mib);
   const json g = summary_of("gpu_base");
-  CHECK(gpu_group(g).contains("severity") && !gpu_group(g).contains("attribution"));
+  CHECK(gpu_group(g).contains("share") && !gpu_group(g).contains("attribution"));
+  CHECK(render_query(g).find("expanded (largest share: ") != std::string::npos);
   CHECK(g["expanded"]["group"] == "gpu");
   d.a = "gpu_base";
   d.b = "gpu_cand";
-  CHECK(diff(db, d, Budget::cli())["verdict"] == "regression");  // energy.gpu
+  j = diff(db, d, Budget::cli());  // energy.gpu is worse: listed, but only time, CPU and memory decide
+  CHECK(j["verdict"] == "no significant change" && j["listed"] == 1);
+  CHECK(render_diff(j).find("worse*") != std::string::npos);
+}
+
+static void statistics() {
+  const std::vector<double> a{1, 2, 3, 4, 5}, b{6, 7, 8, 9, 10};
+  auto near = [](double x, double y) { return std::fabs(x - y) < 1e-6; };
+  CHECK(near(mann_whitney(a, b), 2.0 / 252));           // complete separation, exact
+  CHECK(near(mann_whitney({1, 2, 3}, {4, 5, 6}), 0.1));  // three against three can never reach 0.05
+  CHECK(near(mann_whitney({1, 4, 6}, {2, 3, 5}), 1.0));
+  CHECK(near(mann_whitney({1, 2, 3, 7}, {4, 5, 6, 8}), 14.0 / 70));  // U = 3, as in printed tables
+  CHECK(mann_whitney({5, 5, 5, 5}, {5, 5, 5, 5}) == 1);  // nothing but ties
+  CHECK(near(smallest_p(5, 5), 2.0 / 252) && near(smallest_p(5, 10), 2.0 / 3003));
+  CHECK(median({3, 1, 2}) == 2 && median({4, 1, 2, 3}) == 2.5);
+  CHECK(!compare({1, 2, 3}, {10, 11, 12}, 0.05).possible);
+  std::vector<double> ten, far, near10;
+  for (int i = 0; i < 10; ++i) {
+    ten.push_back(100 + i);
+    far.push_back(160 + i);
+    near10.push_back(108 + i);  // apart, but by 8%
+  }
+  CHECK(near(mann_whitney(ten, far), 2 / 184756.0));
+  CHECK(compare(ten, far, 0.05).clear && compare(far, ten, 0.05).clear);
+  CHECK(!compare(ten, near10, 0.05).clear && mann_whitney(ten, near10) < 0.002);
+  CHECK(!compare(ten, far, 0.80).clear);                        // a stricter threshold than 1.1 counts
+  CHECK(compare(a, {60, 61, 62, 63, 64}, 0.05).p > 0.002);      // five against five cannot reach it
+  CHECK(!compare(a, {60, 61, 62, 63, 64}, 0.05).possible && smallest_p(7, 7) < kAlpha && smallest_p(6, 6) >= kAlpha);
+  CHECK(mann_whitney({1, 1, 1, 2}, {1, 1, 2, 2}) > 0.5);        // ties never make it more significant
+  CHECK(enough(4, 3) && !enough(3, 4) && !enough(9, 2.9) && enough(10, 0.1) && enough(1, 31) && !enough(3, 29));
+  CHECK(enough(4, 3, 10) && !enough(4, 3, 4) && !enough(9, 9, 4) && enough(10, 9, 4));  // until the comparison can be decided
+  CHECK(smallest_p(4, 10) < kAlpha && smallest_p(4, 9) >= kAlpha && enough(6, 3, 7) && !enough(5, 3, 7));
+}
+
+static void repeat_auto() {
+  Db db(temp_db());
+  CollectArgs c;
+  c.command = {"true"};
+  c.only = {"cpu", "memory"};
+  c.repeat = 0;
+  const json first = collect(db, c, Budget::cli());
+  CHECK(first["repeat"] == 10);
+  CHECK(load_samples(db, first["run"]).at("time.wall").size() == first["repeat"].get<std::size_t>());
+  c.compare = "same";
+  const json again = collect(db, c, Budget::cli());
+  const int n = again["repeat"];
+  CHECK(n >= 5 && n <= 10);
+  CHECK(again["diff"]["headline"][0]["n"][1] == n && again["diff"]["headline"][0].contains("p"));
+  c.repeat = 1;
+  const json single = collect(db, c, Budget::cli());
+  CHECK(single["diff"]["verdict"] != "improvement" && single["diff"]["verdict"] != "regression");  // 1 against many: no verdict
+  CollectArgs x;
+  x.command = {"false"};
+  x.repeat = 0;
+  CHECK(collect(db, x, Budget::cli())["repeat"] == 1);  // a failing program is not repeated
+}
+
+// Hot functions come from one more run that is not timed; a single run is executed once.
+static void sampling_is_separate() {
+  Db db(temp_db());
+  const std::string log = temp_db() + ".log";
+  auto runs = [&](int repeat, std::vector<std::string> only, const std::string& then) {
+    std::filesystem::remove(log);
+    CollectArgs c;
+    c.command = {"sh", "-c", "echo x >> " + log + then};
+    c.repeat = repeat;
+    c.only = std::move(only);
+    const json j = collect(db, c, Budget::cli());
+    Stmt s = db.prepare("SELECT json_extract(conditions, '$.sampling'), json_extract(conditions, '$.repeat') FROM runs WHERE id=?1");
+    s.bind(1, j["run"].get<int64_t>());
+    s.step();
+    std::ifstream in(log);
+    const auto lines = std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n');
+    return std::tuple{lines, s.text(0), s.i64(1), j["summary"].dump().find("timed while sampling") != std::string::npos};
+  };
+  using T = std::tuple<std::ptrdiff_t, std::string, int64_t, bool>;
+  CHECK(runs(3, {}, "") == (T{4, "separate", 3, false}));
+  CHECK(runs(1, {}, "") == (T{1, "timed", 1, true}));
+  CHECK(runs(3, {"cpu", "memory"}, "") == (T{3, "off", 3, false}));
+  CHECK(runs(3, {"profile"}, "") == (T{4, "separate", 3, false}));
+  CHECK(runs(0, {}, "; exit 3") == (T{1, "separate", 1, false}));  // a failing program is not run again
+}
+
+// A GPU is the card, not its position; another card is never compared. NVML's process ids are not the container's.
+static void gpu_identity() {
+  Db db(temp_db());
+  auto run = [&](const char* label, std::vector<std::pair<const char*, const char*>> cards, double used) {
+    const int64_t id = synthetic_run(db, label, {{"time.wall", 1.0, "ok"}});
+    for (const auto& [key, uuid] : cards) {
+      db.exec("INSERT INTO nodes(run_id,kind,key,name,attrs) VALUES(" + std::to_string(id) + ",'device','" + key + "','" + key +
+              "','{\"uuid\":\"" + uuid + "\"}')");
+      const int64_t node = db.last_id();
+      Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status) VALUES(?1,?2,'gpu.memory.used.baseline',?3,?4,'ok')");
+      s.bind(1, id).bind(2, node).bind(3, static_cast<int64_t>(find_metric("gpu.memory.used.baseline")->version)).bind(4, used += 1e9);
+      s.run();
+    }
+  };
+  run("two", {{"gpu:0", "GPU-aaa"}, {"gpu:1", "GPU-bbb"}}, 0);          // aaa 1 GB, bbb 2 GB
+  run("swapped", {{"gpu:0", "GPU-bbb"}, {"gpu:1", "GPU-aaa"}}, 4e9);    // bbb 5 GB, aaa 6 GB
+  run("other", {{"gpu:0", "GPU-ccc"}}, 0);
+  DiffArgs d;
+  d.a = "two";
+  d.b = "swapped";
+  d.all = true;
+  std::map<std::string, std::pair<double, double>> seen;
+  const json swapped = diff(db, d, Budget::cli());
+  for (const auto& c : swapped["changes"])
+    if (c["metric"] == "gpu.memory.used.baseline") seen[c["node"]] = {c["a"], c["b"]};
+  CHECK(seen.size() == 2 && seen["gpu:0"] == std::pair(1e9, 6e9) && seen["gpu:1"] == std::pair(2e9, 5e9));
+  d.b = "other";
+  const json other = diff(db, d, Budget::cli());
+  for (const auto& c : other["changes"]) CHECK(c["metric"] != "gpu.memory.used.baseline");  // ccc is neither of them
+  CHECK(initial_pid_namespace("pid:[4026531836]") && !initial_pid_namespace("pid:[4026532281]") && !initial_pid_namespace(""));
+}
+
+// Result files: identical bytes, equal values, or different; never "identical" for a file the run did not write.
+static void result_files() {
+  auto differences = [](const char* x, const char* y, double rtol, double atol) {
+    JsonComparison c;
+    compare_json(json::parse(x), json::parse(y), rtol, atol, c);
+    return c.different;
+  };
+  CHECK(differences(R"({"a":1,"b":[1.0,2]})", R"({"b":[1,2],"a":1.0})", 0, 0) == 0);           // order and 1 against 1.0
+  CHECK(differences(R"({"a":1.0})", R"({"a":1.0001})", 0, 0) == 1);
+  CHECK(differences(R"({"a":1.0})", R"({"a":1.0001})", 1e-3, 0) == 0);
+  CHECK(differences(R"({"a":0})", R"({"a":1e-9})", 1e-3, 0) == 1 && differences(R"({"a":0})", R"({"a":1e-9})", 0, 1e-8) == 0);
+  CHECK(differences("[9007199254740993]", "[9007199254740992]", 0, 0) == 1);                     // a double cannot tell these apart
+  CHECK(differences(R"({"a":1,"b":2})", R"({"a":1})", 1, 1) == 1 && differences("[1,2]", "[1]", 1, 1) == 1);
+  CHECK(differences(R"({"a":"x"})", R"({"a":"y"})", 1, 1) == 1 && differences(R"([true])", "[1]", 1, 1) == 1);
+  CHECK(json_depth("[[[\"]]]\"]]]") == 3 && json_depth(std::string(100, '[')) > kMaxJsonDepth);
+
+  Db db(temp_db());
+  const std::string dir = temp_db() + ".d";
+  fs::create_directories(dir);
+  auto run = [&](const char* label, const std::string& script, double rtol) {
+    CollectArgs c;
+    c.label = label;
+    c.command = {"sh", "-c", script};
+    c.cwd = dir;
+    c.only = {"cpu"};
+    c.results = {"out.json"};
+    c.compare = db_has_runs(db) ? "last" : "";
+    c.rtol = rtol;
+    return collect(db, c, Budget::cli());
+  };
+  run("first", "echo '{\"loss\": 0.5, \"n\": 3}' > out.json", 0);
+  auto state = [](const json& j) { return j["diff"]["results"][0]["state"].get<std::string>(); };
+  CHECK(state(run("same", "echo '{\"loss\": 0.5, \"n\": 3}' > out.json", 0)) == "identical");
+  const json equal = run("equal", "echo '{\"n\": 3, \"loss\": 0.5000001}' > out.json", 1e-6);
+  CHECK(state(equal) == "equal" && render_diff(equal["diff"]).find("result out.json: equal") != std::string::npos);
+  const json worse = run("worse", "echo '{\"n\": 4, \"loss\": 0.7}' > out.json", 1e-6);
+  CHECK(state(worse) == "differs" && worse["diff"]["results"][0]["different"] == 2);
+  CHECK(render_diff(worse["diff"]).find("/loss 0.5000001 -> 0.7") != std::string::npos);
+  CHECK(state(run("text", "echo plain > out.json", 0)) == "differs");
+  const json stale = run("stale", "true", 0);                                                      // the file is left over
+  CHECK(state(stale) == "unknown" && stale["notes"].dump().find("was not written by this run") != std::string::npos);
+}
+
+// A name that ranks nothing is refused, with the names that do.
+static void sort_names() {
+  Db db(temp_db());
+  const int64_t run = synthetic_run(db, "k", {{"time.wall", 1.0, "ok"}});
+  for (auto [key, seconds] : {std::pair{"fast", 0.1}, {"slow", 0.9}}) {
+    db.exec("INSERT INTO nodes(run_id,kind,key,name) VALUES(" + std::to_string(run) + ",'kernel','" + key + "','" + key + "')");
+    Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status) VALUES(?1,?2,?3,?4,?5,'ok')");
+    s.bind(1, run).bind(2, db.last_id()).bind(3, "cuda.kernel.time");
+    s.bind(4, static_cast<int64_t>(find_metric("cuda.kernel.time")->version)).bind(5, std::optional<double>(seconds));
+    s.run();
+  }
+  QueryArgs q;
+  q.run = "k";
+  q.node = "kernel";
+  CHECK(query(db, q, Budget::cli())["nodes"][0]["key"] == "slow");
+  q.sort = "cuda.kernel.time";
+  CHECK(query(db, q, Budget::cli())["nodes"][0]["key"] == "slow");
+  CHECK(render_query(query(db, q, Budget::cli())).find("900 ms  slow") != std::string::npos);
+  for (const char* wrong : {"kernel.time", "time.wall"}) {
+    q.sort = wrong;
+    std::string msg;
+    try {
+      query(db, q, Budget::cli());
+    } catch (const std::exception& e) {
+      msg = e.what();
+    }
+    CHECK(msg.find("they have: cuda.kernel.time") != std::string::npos);
+  }
 }
 
 static void formatting_and_budget() {
@@ -321,6 +518,31 @@ static void output_digest_and_compare() {
   CHECK(j["diff"]["output"]["stdout"]["state"] == "differs");
   CHECK(j["diff"]["a"]["label"] == "again");
 
+  // ignore_output: the matching text does not count, everything else does, and the raw digest stays.
+  CollectArgs g;
+  auto printing = [&](const char* text, const char* ignore, const char* against) {
+    g.command = {"/bin/sh", "-c", std::string("printf '") + text + "'"};
+    g.ignore_output = ignore;
+    g.compare = against;
+    return collect(db, g, Budget::cli());
+  };
+  g.label = "timed";
+  printing("sum 42 in 17 ms\n", "[0-9]+ ms", "");
+  g.label.clear();
+  j = printing("sum 42 in 5 ms\n", "[0-9]+ ms", "timed");
+  CHECK(j["diff"]["output"]["stdout"]["state"] == "differs" && j["diff"]["output"]["stdout"]["state_ignoring"] == "identical");
+  CHECK(render_collect_brief(j).find("without '[0-9]+ ms': identical") != std::string::npos);
+  CHECK(printing("sum 43 in 5 ms\n", "[0-9]+ ms", "timed")["diff"]["output"]["stdout"]["state_ignoring"] == "differs");
+  CHECK(printing("sum 42 in 5 ms", "[0-9]+ ms", "timed")["diff"]["output"]["stdout"]["state_ignoring"] == "differs");  // no newline
+  CHECK(printing("sum 42 in 5 ms\n", "", "timed")["diff"]["output"]["stdout"]["state_ignoring"] == "unknown");
+  std::string refused;
+  try {
+    printing("x", "[", "");
+  } catch (const std::exception& e) {
+    refused = e.what();
+  }
+  CHECK(refused.find("not a regular expression") != std::string::npos);
+
   // setup: runs before measuring, unobserved; a failure returns its output and records no run.
   const std::string built = (fs::temp_directory_path() / ("wz-built-" + std::to_string(getpid()))).string();
   CollectArgs s;
@@ -348,6 +570,12 @@ int main() {
       {"db_migration_and_defs", db_migration_and_defs},
       {"selectors_and_diff", selectors_and_diff},
       {"attribution_and_headline", attribution_and_headline},
+      {"statistics", statistics},
+      {"repeat_auto", repeat_auto},
+      {"sampling_is_separate", sampling_is_separate},
+      {"gpu_identity", gpu_identity},
+      {"result_files", result_files},
+      {"sort_names", sort_names},
       {"formatting_and_budget", formatting_and_budget},
       {"collect_explicit_unknowns", collect_explicit_unknowns},
       {"collect_errors_and_timeout", collect_errors_and_timeout},
