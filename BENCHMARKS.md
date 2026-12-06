@@ -6,6 +6,40 @@ One host: Windows 11, 16 logical CPUs, RTX 3060 Ti; Linux numbers are from WSL2 
 
 **Tasks.** `matmul`: at least 3× faster, peak memory within +10%. `hotspot`: at least 5× faster, identical output. `pipeline` (round 15 only): seven files, 220 lines, at least 4× faster, byte-identical output, the prompt names no file. All three are by wz's side. Round 17 uses three open-source projects instead (below). Claude Code runs headless; arms are interleaved. An independent script rebuilds the result, checks the output, and measures speedup and memory.
 
+### Round 20: Python functions on the two Python projects of round 17; no saving shown
+
+Windows, Haiku, 160 of 160 runs, [plan](validation/agent/PREREG-round20.md) and [analysis](validation/agent/round20.py) fixed before the first run, $2.49 (pilot of 4 runs, discarded, $0.05). `sqlparse` and `markdown` as in round 17 (goal only, no word about measuring), Store Python 3.13 in a venv. Arms: no rules and no wz, against the v0.4.0 build (`921d145`) with its rules; hyperfine and `peakmem` on `PATH` in both. Every file of the plan had the same hash at the start and at the end. Rows: [results-round20.csv](validation/agent/results-round20.csv).
+
+**Valid:** no process left, a job report for every run, no run stopped by a limit; a call of 119 s or more in 2 and 2 runs. All 160 passed the judge. **Interrupted once:** after 4 rows the host ran short of memory (other programs were open, which the plan rules out) and the runner was stopped; the fifth run, cut off, wrote no row. The round resumed after those programs were closed, from the row count, as the plan allows for a cut-off run.
+
+| Context tokens (primary, pooled, logarithms) | wz vs no rules | 95% bootstrap interval | p |
+|---|---|---|---|
+| **A** | −4.2% | −11.7% to +3.8% | 0.33 |
+
+**A does not hold.** Without the two runs that shared a workspace or changed an older file in `X:\tmp` (one per arm): −4.7%, p 0.26. By the decision fixed before the run, no saving is shown on real Python projects either, and no further feature is added for this purpose before the design is reviewed again.
+
+- Described only, by task (wz against no rules): `sqlparse` context −0%, requests +3%, time −6%; `markdown` context −11%, requests −8%, time −16%. Speedups the same (8.6× and 8.3–8.4×).
+- **wz did replace the agent's own profiler, and that did not show as a saving.** Runs that ran a profiler of their own before their first edit of a file other than the benchmark (counted afterwards by a text match on the transcripts; every match was `cProfile`): `sqlparse` 40/40 without wz, 14/40 with; `markdown` 40/40 and 0/40. In round 17 the wz arm had 16/16 on both.
+- Memory in the final answer: 2/40 and 1/40 without wz, 40/40 and 39/40 with. Timed before the first change, function time before the first change, first change in a file of the upstream fix: equal in both arms.
+
+### Round 19: the release test with the rule changed in the open; met
+
+Windows, Haiku, 80 of 80 runs, [plan](validation/agent/PREREG-round19.md) and [analysis](validation/agent/round19.py) fixed before the first run, $0.42. The v0.4.0 build (`921d145`) against no wz and no rules, on `matmul` and `hotspot` with the prompts of round 12. **The rule was changed after round 18, before this round:** four tests of context and requests, and one of wall time pooled over the two tasks, Holm over the five (the plan gives the reason, and that both earlier rounds would meet it). Every file of the plan had the same hash at the start and at the end. The runner removed the folder of the host's installed wz from `PATH`, as the harness refuses to run while the baseline could see it; no file of the plan changed. Rows: [results-round19.csv](validation/agent/results-round19.csv).
+
+**Valid:** no process left, a job report for every run, no slow or unended run. All 80 passed the judge and were right on every hidden input.
+
+| Mean of 20 | no wz | wz | change | 95% bootstrap interval | Holm p |
+|---|---|---|---|---|---|
+| `matmul` context tokens | 167,276 | 96,020 | −42.6% | −48.3% to −36.0% | 0.00002 |
+| `hotspot` context tokens | 137,521 | 90,395 | −34.3% | −40.3% to −27.7% | 0.00002 |
+| `matmul` API requests | 8.2 | 5.2 | −36.8% | −42.3% to −30.7% | 0.00002 |
+| `hotspot` API requests | 7.5 | 4.8 | −34.9% | −40.4% to −29.0% | 0.00002 |
+| wall time, both tasks (geometric) | | | −39.5% | −47.1% to −30.6% | 0.00002 |
+
+**The release rule is met**, all its parts: five tests hold; stated speedups agree with the judge in 18/20 (`matmul`) and 19/20 (`hotspot`) runs with wz, 18/20 and 1/20 without; passes and hidden inputs equal. v0.4.0 is released from this build.
+
+- Described only: wall time `matmul` 98.5 s to 50.2 s (−49%), `hotspot` 44.8 s to 29.9 s (−33%). Speedups the same (13.4× and 14.2×; 59.9× and 61.6×). Agents without wz ran the program on other inputs in 19/20 `hotspot` runs, with wz in 6/20.
+
 ### Round 18: the release test repeated for the fix; five of six tests hold, `hotspot` wall time does not
 
 Windows, Haiku, 80 of 80 runs, [plan](validation/agent/PREREG-round18.md) and [analysis](validation/agent/round18.py) fixed before the first run, $0.41. The build with the fix for processes outside the job (`fc00d59`) against an agent without wz and without rules, on the two tasks of round 12 with their prompts, in the harness of round 17. Every file of the plan had the same hash at the start and at the end. Rows: [results-round18.csv](validation/agent/results-round18.csv).

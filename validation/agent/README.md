@@ -18,5 +18,7 @@ Transcripts are not published.
 | 16 | fixed plan, three real projects | not run; its pilot was stopped (host out of memory) and is discarded |
 | 17 | fixed plan, three real projects, prompt without any order to measure, three arms, 144 runs; replaces 16 | yes; test A (context, wz vs no rules) does not hold |
 | 18 | fixed plan, round 12 repeated for the build with the fix of processes outside the job | yes; release rule not met (`hotspot` wall time) |
+| 19 | fixed plan, round 18 with the release rule changed in the open after it (wall time pooled over the tasks) | yes; release rule met, v0.4.0 |
+| 20 | fixed plan, the two Python projects of round 17 with Python functions in wz, 160 runs; interrupted once by low host memory and resumed | yes; test A (context) does not hold |
 
 The pilot of a round is in `results-round*-pilot*.csv` and is never analysed (round 17 has six).
