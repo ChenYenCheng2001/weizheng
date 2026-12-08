@@ -9,7 +9,7 @@
 set -uo pipefail
 WZ=$(realpath "$1") OUT=$2 R=${R:-5} R2=${R2:-10}
 HERE=$(cd "$(dirname "$0")" && pwd)
-nsys_bin=$(ls -d /opt/nvidia/nsight-systems/*/bin 2>/dev/null | sort -V | tail -1)
+nsys_bin=$(find /opt/nvidia/nsight-systems -mindepth 2 -maxdepth 2 -name bin -type d 2>/dev/null | sort -V | tail -1)
 export PATH=/usr/local/cuda/bin:${nsys_bin:-/nonexistent}:$PATH
 for c in nvcc nsys python3; do command -v "$c" >/dev/null || { echo "missing: $c"; exit 2; }; done
 mkdir -p "$OUT"
