@@ -601,6 +601,8 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   for (int i = 0; i < 3; ++i) ctx.self_io[i] = read_file("/proc/self/io").value_or("");
   const ExitInfo ex = target.reap();
   ctx.self_io[3] = read_file("/proc/self/io").value_or("");
+  if (ex.reaper_io)  // the spawner reaped it, so its I/O went there
+    for (int i = 0; i < 4; ++i) ctx.self_io[i] = (*ex.reaper_io)[static_cast<std::size_t>(i)];
   rep.exit_code = ex.exit_code;
   rep.term_signal = ex.term_signal;
   if (rep.status == "ok" && (ex.term_signal || ex.exit_code.value_or(0) != 0)) rep.status = "failed";

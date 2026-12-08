@@ -157,6 +157,17 @@ bool get_str(const std::string& b, std::size_t& at, std::string& s) {
   return true;
 }
 
+std::string read_self_io() {
+  std::string s;
+  const int fd = open("/proc/self/io", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return s;
+  char buf[512];
+  ssize_t n;
+  while ((n = read(fd, buf, sizeof buf)) > 0) s.append(buf, static_cast<std::size_t>(n));
+  close(fd);
+  return s;
+}
+
 struct Spawner {
   int sock = -1;  // -1: fork targets directly
   std::mutex m;
@@ -235,6 +246,8 @@ int spawner_main(int sock) {
       int st = 0;
       struct rusage ru {};
       int32_t e = 0;
+      std::string io[4];
+      for (int i = 0; i < 3; ++i) io[i] = read_self_io();
       while (wait4(pid, &st, 0, &ru) < 0) {
         if (errno != EINTR) {
           e = errno;
@@ -244,6 +257,8 @@ int spawner_main(int sock) {
       reply.append(reinterpret_cast<const char*>(&e), sizeof e);
       reply.append(reinterpret_cast<const char*>(&st), sizeof st);
       reply.append(reinterpret_cast<const char*>(&ru), sizeof ru);
+      io[3] = read_self_io();
+      for (const auto& x : io) put_str(reply, x);
     } else {
       for (int f : fds) close(f);
     }
@@ -389,12 +404,17 @@ ExitInfo Target::reap() {
     std::string reply;
     std::vector<int> none;
     if (!send_msg(sp.sock, kReap, std::string(reinterpret_cast<const char*>(&pid), sizeof pid)) ||
-        !recv_msg(sp.sock, type, reply, none) || reply.size() != sizeof(int32_t) + sizeof st + sizeof info.ru)
+        !recv_msg(sp.sock, type, reply, none) || reply.size() < sizeof(int32_t) + sizeof st + sizeof info.ru)
       throw std::runtime_error("spawner: no answer");
     int32_t e;
     std::memcpy(&e, reply.data(), sizeof e);
     std::memcpy(&st, reply.data() + sizeof e, sizeof st);
     std::memcpy(&info.ru, reply.data() + sizeof e + sizeof st, sizeof info.ru);
+    std::size_t at = sizeof e + sizeof st + sizeof info.ru;
+    std::array<std::string, 4> io;
+    bool ok = true;
+    for (auto& x : io) ok = ok && get_str(reply, at, x);
+    if (ok) info.reaper_io = std::move(io);
     reaped_ = true;
     if (e) {
       errno = e;
