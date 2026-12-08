@@ -527,6 +527,22 @@ static void collect_errors_and_timeout() {
   CHECK(h["wall_s"].get<double>() < 3.0);
 }
 
+// A fork copies wz's resident memory into the child, and Linux keeps it in the child's peak RSS across exec: with
+// NVML loaded, `true` peaked at 21.5 MiB. Targets come from a small spawner; 64 MiB held here must not show.
+static void rss_peak_is_the_programs() {
+#ifdef __linux__
+  std::vector<char> held(64u << 20);
+  for (std::size_t i = 0; i < held.size(); i += 4096) held[i] = 1;  // resident
+  Db db(temp_db());
+  const json j = run_collect(db, {"true"});
+  const int64_t peak = scalar(db, "SELECT CAST(value AS INTEGER) FROM metrics WHERE run_id=" +
+                                      std::to_string(j["run"].get<int64_t>()) +
+                                      " AND metric_id='memory.rss.peak' AND status='ok'");
+  CHECK(peak > 0 && peak < (16 << 20));
+  CHECK(held[4096] == 1);
+#endif
+}
+
 static void mcp_budget_and_privileges() {
   const std::string p = temp_db();
   std::unique_ptr<Db> db;
@@ -652,6 +668,7 @@ int main(int argc, char** argv) {
       {"statistics", statistics},
       {"repeat_auto", repeat_auto},
       {"sampling_is_separate", sampling_is_separate},
+      {"rss_peak_is_the_programs", rss_peak_is_the_programs},
       {"gpu_identity", gpu_identity},
       {"result_files", result_files},
       {"sort_names", sort_names},
