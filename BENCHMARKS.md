@@ -310,7 +310,7 @@ The batch simulation of a private game engine (C++20, Windows, about 7,000 lines
 
 ## Measurement accuracy
 
-Programs with a known answer, checked in CI.
+Programs with a known answer, checked in CI on every commit. The hosted runners have no GPU: there the GPU rows check only that the GPU numbers are marked unknown, and they were run on a machine with a GPU ([GPU programs](#gpu-programs) below).
 
 | Linux (`ctest -L validation`) | Expected | Recorded |
 |---|---|---|

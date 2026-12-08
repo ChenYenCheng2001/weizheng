@@ -10,7 +10,7 @@ time         wall 965 ms ±28 ms · cpu 957 ms ±28.9 ms
 hot          94% memcpy · 3% [ntdll.dll] (no symbol) · 2% NtAllocateVirtualMemory
 
 $ wz run --repeat auto -- ./scan   # after it
-better  time.wall 961 ms -> 14.2 ms (-98.5%) p=0.000 n=10+10
+better  time.wall 961 ms -> 14.2 ms (-98.5%) p<0.001 n=10+10
 ~       memory.rss.peak 8.98 MiB -> 9.06 MiB (+0.957%) p=0.002 n=10+10
 stdout: identical (63 B, sha256 a8d5449cfc7d)
 ```
@@ -60,7 +60,7 @@ Part of the time is **checking less**: agents ran the program on other inputs in
 
 Means of 20 runs, v0.4.0, Windows. Without `wz` means no rules, with hyperfine installed. The plan was fixed before the first run, every difference in the table has p < 0.05 after Holm correction (`hotspot` wall time rests partly on two long runs), and every run passed an independent check. `matmul` got 11.0× without `wz` and 9.0× with it (p = 0.15); over rounds 9–12, 11× or more came in 13 of 47 runs without `wz` and 6 of 66 with it (post hoc, p = 0.012), so part of the time saved may be optimization not done. **A repeat with the next build** ([round 18](BENCHMARKS.md), 20 runs each) gave context −37% and −46%, requests −38% and −39%, `matmul` time −53%, all holding; `hotspot` time −17% did not hold, so that row is not shown to be repeatable. The rule was then changed in the open, before any further run, to wall time pooled over both tasks; under it, [round 19](BENCHMARKS.md) (20 runs each, the build released as v0.4.0) met it: context −34% and −43%, requests −35% and −37%, wall time −40% pooled, every run passing. Two small tasks, one model, one machine: [method and limits](BENCHMARKS.md).
 
-- **Accurate:** checked against programs with known answers on every commit. **Fixed in v0.4.0:** on Windows, Microsoft Store Python started by another program (a venv, `sh -c`, `py`) ran outside what `wz` observed, so CPU time, memory and hot functions were those of the launcher, without a `?` (found in round 17, [details](BENCHMARKS.md)). Such processes are now found and counted, and a note names them; one that ends within about 20 ms can still be missed without a note.
+- **Accurate:** checked against programs with known answers on every commit; the GPU ones on a machine with a GPU, which CI does not have ([numbers](BENCHMARKS.md#measurement-accuracy)). **Fixed in v0.4.0:** on Windows, Microsoft Store Python started by another program (a venv, `sh -c`, `py`) ran outside what `wz` observed, so CPU time, memory and hot functions were those of the launcher, without a `?` (found in round 17, [details](BENCHMARKS.md)). Such processes are now found and counted, and a note names them; one that ends within about 20 ms can still be missed without a note.
 - **Overhead on Windows**, against no `wz`, 60 paired runs: the timed runs of `--repeat` are not sampled, +0.1% to +0.2% on a native loop and +0.2% to +2% on a Python loop; a single run is sampled while timed, +1.1% to +1.3% and +2% to +3%. On a memory-bound program sampling changed the time by up to +15% and −29% ([details](BENCHMARKS.md#overhead)). `--only cpu,memory` does not sample.
 - **Honest:** what it could not measure is marked `?` with the reason, never zero, except the short-lived processes just named.
 
