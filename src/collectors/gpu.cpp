@@ -159,7 +159,10 @@ class GpuCollector final : public Collector {
     const ssize_t n = readlink("/proc/self/ns/pid", link, sizeof link);
     // WSL runs a distribution in a namespace of its own, and its NVML gives the ids of that namespace (Ubuntu 24.04:
     // NVML 298 = NSpid 298). Containers inside it are neither.
-    const bool wsl = std::getenv("WSL_DISTRO_NAME") || read_file("/proc/sys/fs/binfmt_misc/WSLInterop");
+    // The kernel says so even where the environment is cleared (env -i, CI): "6.6.87.2-microsoft-standard-WSL2".
+    const std::string release = read_file("/proc/sys/kernel/osrelease").value_or("");
+    const bool wsl = std::getenv("WSL_DISTRO_NAME") || release.find("microsoft") != std::string::npos ||
+                     release.find("WSL") != std::string::npos;
     comparable_pids_ = (n > 0 && initial_pid_namespace({link, static_cast<std::size_t>(n)})) || wsl;
     self_ = static_cast<unsigned>(getpid());
 #endif
