@@ -1020,14 +1020,18 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
     s.only = {"profile"};
     s.deep.clear();
     s.tee = false;
-    auto_cuda = !is_on("cuda", true, a) && cuda_probe_available() && gpu_program(last);
+    // not when collectors were chosen (--only, --skip cuda) or --deep=cuda already timed it
+    auto_cuda = a.only.empty() && std::find(a.skip.begin(), a.skip.end(), "cuda") == a.skip.end() &&
+                !is_on("cuda", true, a) && cuda_probe_available() && gpu_program(last);
     if (auto_cuda) s.deep = {"cuda"};
     sampled = run_once(s, b, timeout, int64_t{interval_ms} * 1'000'000, nullptr);
     if (sampled->status != "ok") {
       why_no_profile = "the repetition for hot functions ended with status " + sampled->status;
       notes.push_back(why_no_profile + "; it is not timed");
       auto_cuda = false;
-    } else if (auto_cuda) {
+    } else if (auto_cuda && std::any_of(sampled->out.metrics.begin(), sampled->out.metrics.end(), [](const MetricValue& m) {
+                 return m.metric == "cuda.kernel.count" && m.status == Status::Ok;
+               })) {
       notes.push_back("CUDA kernels and copies are from the repetition for hot functions, which is not timed");
     }
   }
