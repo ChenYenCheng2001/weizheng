@@ -251,6 +251,25 @@ json summary(const Db& db, int64_t run, const Budget& b) {
     for (const auto& r : rows)
       if (r.metric == "instruction.profile.samples" && r.node_kind == "run" && r.value) j["hot_samples"] = *r.value;
   }
+  {  // Where the GPU's time goes (deep 'cuda'): kernels and copies by their total time.
+    std::map<std::pair<std::string, std::string>, json> work;
+    for (const auto& r : rows) {
+      if (r.status != "ok" || !r.value || (r.node_kind != "kernel" && r.node_kind != "memcpy")) continue;
+      json& w = work[{r.node_kind, r.node_key}];
+      w["name"] = r.node_kind == "memcpy" ? "copy " + r.node_name : r.node_name;
+      if (r.metric == "cuda.kernel.time" || r.metric == "cuda.memcpy.time") w["time_s"] = *r.value;
+      if (r.metric == "cuda.kernel.count" || r.metric == "cuda.memcpy.count") w["count"] = *r.value;
+    }
+    json list = json::array();
+    for (auto& [k, w] : work)
+      if (w.contains("time_s")) list.push_back(w);
+    std::sort(list.begin(), list.end(), [](const json& x, const json& y) { return x["time_s"] > y["time_s"]; });
+    if (list.size() > 3) list.erase(list.begin() + 3, list.end());
+    if (!list.empty()) j["gpu_work"] = list;
+  }
+  // Another program on the GPU changes the time, whatever the measured program does.
+  if (const std::string others = other_gpu_processes(db, run); !others.empty())
+    j["warnings"] = json::array({"other programs used the GPU during this run (" + others + "): the time depends on them too"});
   {  // Host accounting bias that affects every CPU-time metric of this run: say it, do not hide it.
     Stmt e = db.prepare("SELECT json_extract(env, '$.cpu_clock_ratio') FROM runs WHERE id=?1");
     e.bind(1, run);
@@ -260,7 +279,8 @@ json summary(const Db& db, int64_t run, const Budget& b) {
                     "host CPU-time accounting runs %+.1f%% vs wall clock (calibrated): time.cpu and cpu.cores are "
                     "as the kernel reports them",
                     (e.f64(0) - 1.0) * 100);
-      j["warnings"] = json::array({w});
+      if (!j.contains("warnings")) j["warnings"] = json::array();
+      j["warnings"].push_back(w);
     }
   }
   {
@@ -548,6 +568,21 @@ bool target_uses_gpu(const std::vector<MetricRow>& rows) {
   return false;
 }
 
+std::string other_gpu_processes(const Db& db, int64_t run) {
+  Stmt seen = db.prepare(
+      "SELECT 1 FROM metrics WHERE run_id=?1 AND metric_id='gpu.others.sampled_max' AND status='ok' AND value>0");
+  seen.bind(1, run);
+  if (!seen.step()) return "";
+  Stmt s = db.prepare("SELECT name FROM nodes WHERE run_id=?1 AND kind='other_process' ORDER BY name");
+  s.bind(1, run);
+  std::string names;
+  int n = 0;
+  while (s.step())
+    if (n++ < 3) names += (names.empty() ? "" : ", ") + s.text(0);
+  if (n > 3) names += " and " + std::to_string(n - 3) + " more";
+  return names.empty() ? "not named" : names;
+}
+
 Samples load_samples(const Db& db, int64_t run) {
   Stmt s = db.prepare("SELECT conditions FROM runs WHERE id=?1");
   s.bind(1, run);
@@ -801,6 +836,27 @@ std::string render_query(const json& j) {
       const double n = j.value("hot_samples", 0.0);
       if (n > 0 && n < 20) line += " (only " + fmt_num(n) + (n < 1.5 ? " sample)" : " samples)");
       s += "hot          " + line + "\n";
+    }
+    if (j.contains("gpu_work")) {  // share of the wall time, like hot; the parameter list is one query away
+      const double wall = j["run"]["wall_s"].is_null() ? 0 : j["run"]["wall_s"].get<double>();
+      std::string line;
+      for (const auto& w : j["gpu_work"]) {
+        std::string name = w["name"].get<std::string>();
+        int depth = 0;
+        if (!name.empty() && name.back() == ')')
+          for (std::size_t i = name.size(); i-- > 0;) {
+            depth += name[i] == ')' ? 1 : name[i] == '(' ? -1 : 0;
+            if (depth == 0) {
+              if (i > 0) name.resize(i);
+              break;
+            }
+          }
+        if (name.size() > 50) name = name.substr(0, 47) + "...";
+        const double t = w["time_s"].get<double>();
+        line += (line.empty() ? "" : " · ") + (wall > 0 ? pct(t / wall) : fmt_value(t, "s")) + " " + name;
+        if (w.contains("count")) line += " x" + fmt_num(w["count"].get<double>());
+      }
+      s += "kernels      " + line + "\n";
     }
     if (j.contains("expanded")) {
       const auto& e = j["expanded"];

@@ -224,6 +224,64 @@ static void attribution_and_headline() {
   CHECK(render_diff(j).find("worse*") != std::string::npos);
 }
 
+// What the GPU pilot lacked: kernels and copies on the `wz run` lines, the way to them, and other programs on the GPU.
+static void gpu_work_and_others() {
+  Db db(temp_db());
+  const double mib = 1024 * 1024;
+  auto put = [&](int64_t run, const char* kind, const char* key, const char* name, const char* metric, double v,
+                 const char* status = "ok", const char* reason = "") {
+    db.exec(std::string("INSERT OR IGNORE INTO nodes(run_id,kind,key,name) VALUES(") + std::to_string(run) + ",'" + kind +
+            "','" + key + "','" + name + "')");
+    Stmt n = db.prepare("SELECT id FROM nodes WHERE run_id=?1 AND kind=?2 AND key=?3");
+    n.bind(1, run).bind(2, kind).bind(3, key);
+    n.step();
+    if (!metric) return;
+    Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status,reason) VALUES(?1,?2,?3,1,?4,?5,?6)");
+    s.bind(1, run).bind(2, n.i64(0)).bind(3, metric).bind(5, status).bind(6, reason);
+    if (std::string(status) == "ok") s.bind(4, v);
+    else s.bind(4, std::nullopt);
+    s.run();
+  };
+  auto summary_of = [&](int64_t run) {
+    QueryArgs q;
+    q.run = std::to_string(run);
+    return query(db, q, Budget::cli());
+  };
+  const int64_t plain = synthetic_run(db, "plain", {{"time.wall", 3.15, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                                    {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                                    {"gpu.memory.used.delta_max", 655 * mib, "ok"},
+                                                    {"gpu.others.sampled_max", 0, "ok"}});
+  put(plain, "run", "run", "run", "cuda.kernel.time", 0, "not_collected", "deep collector off (--deep=cuda)");
+  const std::string brief = render_collect_brief({{"notes", json::array()}, {"run", plain}, {"summary", summary_of(plain)}});
+  CHECK(brief.find("-> --deep=cuda") != std::string::npos);
+  CHECK(brief.find("other programs") == std::string::npos);
+
+  const int64_t deep = synthetic_run(db, "deep", {{"time.wall", 3.15, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                                  {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                                  {"gpu.memory.used.delta_max", 655 * mib, "ok"},
+                                                  {"gpu.others.sampled_max", 1, "ok"}});
+  put(deep, "kernel", "k1", "step(Grid, float const*, (anonymous namespace)::T*)", "cuda.kernel.time", 2.48);
+  put(deep, "kernel", "k1", "", "cuda.kernel.count", 120);
+  put(deep, "memcpy", "DtoH", "DtoH", "cuda.memcpy.time", 0.0315);
+  put(deep, "memcpy", "DtoH", "", "cuda.memcpy.count", 121);
+  put(deep, "other_process", "pid:298", "gputest (pid 298)", nullptr, 0);
+  const std::string text = render_collect_brief({{"notes", json::array()}, {"run", deep}, {"summary", summary_of(deep)}});
+  CHECK(text.find("kernels      79% step x120 · 1% copy DtoH x121\n") != std::string::npos);
+  CHECK(text.find("--deep=cuda") == std::string::npos);  // it is on
+  CHECK(text.find("! other programs used the GPU during this run (gputest (pid 298))") != std::string::npos);
+
+  DiffArgs d;
+  d.a = "deep";
+  d.b = "plain";
+  const json j = diff(db, d, Budget::cli());
+  bool named = false;
+  for (const auto& c : j["context"])
+    named = named || c.get<std::string>().find("in run " + std::to_string(deep) + " only (gputest (pid 298))") != std::string::npos;
+  CHECK(named);
+  d.a = "plain";
+  CHECK(diff(db, d, Budget::cli())["context"].empty());
+}
+
 static void statistics() {
   const std::vector<double> a{1, 2, 3, 4, 5}, b{6, 7, 8, 9, 10};
   auto near = [](double x, double y) { return std::fabs(x - y) < 1e-6; };
@@ -570,6 +628,7 @@ int main() {
       {"db_migration_and_defs", db_migration_and_defs},
       {"selectors_and_diff", selectors_and_diff},
       {"attribution_and_headline", attribution_and_headline},
+      {"gpu_work_and_others", gpu_work_and_others},
       {"statistics", statistics},
       {"repeat_auto", repeat_auto},
       {"sampling_is_separate", sampling_is_separate},

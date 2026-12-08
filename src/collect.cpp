@@ -623,7 +623,9 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
     const bool enabled = std::find(on.begin(), on.end(), c.get()) != on.end();
     for (auto m : c->metrics()) {
       if (emitted.count(std::string(m))) continue;
-      if (!enabled)
+      if (const std::string why = enabled || !c->deep() ? "" : c->unavailable(ctx); !why.empty())
+        rep.out.missing(std::string(m), Status::Unsupported, why);
+      else if (!enabled)
         rep.out.missing(std::string(m), Status::NotCollected,
                         c->deep() ? "deep collector off (--deep=" + std::string(c->name()) + ")"
                                   : "collector off (--only)");
@@ -1101,7 +1103,15 @@ std::string render_collect_brief(const json& j) {
     w >> first >> second;
     const bool core = first == "time" || first == "cpu" || first == "memory";
     const bool severe = !second.empty() && second.back() == '%' && std::atof(second.c_str()) >= 10;  // e.g. "gpu 25%"
-    if (first == "run" || first == "stdout" || first == "!" || first == "hot" || core || severe) s += line + "\n";
+    if (first == "run" || first == "stdout" || first == "!" || first == "hot" || first == "kernels" || core || severe)
+      s += line + "\n";
+  }
+  {  // A program that uses the GPU: its hot functions are the CPU's (often the CUDA driver, waiting), not the GPU's.
+    const json& sm = j["summary"];
+    bool gpu_used = false, cuda_off = false;
+    for (const auto& g : sm["groups"]) gpu_used = gpu_used || (g["group"] == "gpu" && !g.contains("attribution"));
+    for (const auto& o : sm["off"]) cuda_off = cuda_off || o == "cuda";
+    if (gpu_used && cuda_off) s += "? cuda.* not collected: which kernels and copies take the GPU's time -> --deep=cuda\n";
   }
   // An unknown among the numbers shown above (or why there is no hot line) matters; the others are counted.
   int hidden_unknowns = 0;
@@ -1139,8 +1149,8 @@ std::string render_collect_brief(const json& j) {
   std::istringstream d(render_diff(df));
   for (std::string line; std::getline(d, line);) {
     if (line.rfind("diff ", 0) == 0) s += line + "\n" + rows;
-    if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0 ||
-        line.rfind("result ", 0) == 0)
+    if (line.rfind("verdict:", 0) == 0 || line.rfind("context:", 0) == 0 || line.rfind("stdout:", 0) == 0 ||
+        line.rfind("stderr:", 0) == 0 || line.rfind("result ", 0) == 0)
       s += line + "\n";
   }
   if (hidden)

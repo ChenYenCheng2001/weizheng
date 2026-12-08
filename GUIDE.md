@@ -40,9 +40,12 @@
 | GPU memory and engine time of the program, any vendor | ✓ | | |
 | CPU package energy (whole system) | where the machine reports it | usually root only | |
 | Hardware counters, heap probe | | ✓ | |
-| CUDA kernels and copies | | built with CUPTI only | |
+| CUDA kernels and copies (`--deep=cuda`) | | built with CUPTI only | |
+| Other programs on the GPU during a run | | ✓ (WSL: only programs inside it) | |
 
 On Windows, 32-bit programs and programs under about 10 ms of CPU time have no hot functions.
+
+**GPU programs:** hot functions are where the CPU spends its time, often the CUDA driver waiting for the GPU. When a program uses the GPU, `wz run` says that `--deep=cuda` shows the GPU's side; with it, the `kernels` line gives the three kernels and copies that take the most time. When another program has a CUDA context on the GPU during a run, a `!` line names it, and a comparison with a run without it says so.
 
 **Python on Windows:** hot functions are the Python functions of the program, read from outside while the sampled thread is stopped, as py-spy does; nothing is loaded into Python. A function's share includes the C code it calls (a regular expression, a NumPy call), not the Python functions it calls. Only CPython 3.13 and 3.14 with the GIL publish where to read; with another Python the hot functions are the interpreter's own and a note says so. Not yet on Linux.
 
