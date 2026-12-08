@@ -246,10 +246,14 @@ class GpuCollector final : public Collector {
           proc_bytes += static_cast<double>(buf[k].used);
         }
         s.others.add(others);
+        s.target_seen = s.target_seen || target_here;
       } else proc_err_ = s.others.err = rc;
     }
     if (proc_matched_) proc_max_ = std::max(proc_max_, proc_bytes);
   }
+
+  // A CUDA context took 143 MiB on WSL; other programs moved the device by at most 61 MiB over 16 CPU-only runs.
+  static constexpr double kContextBytes = 100.0 * 1024 * 1024;
 
   void finish(const Context&, Output& out) override {
 #ifndef _WIN32  // on Windows JobObserver records them
@@ -294,7 +298,8 @@ class GpuCollector final : public Collector {
       if (!comparable_pids_)
         out.missing("gpu.others.sampled_max", Status::Unknown,
                     "NVML's process ids belong to another PID namespace (a container: --pid=host)", node);
-      else if (wsl_ && s.others.n > 0 && s.others.max == 0)
+      else if (wsl_ && s.others.n > 0 && s.others.max == 0 &&
+               (s.target_seen || (s.base && s.used.n > 0 && s.used.max - *s.base >= kContextBytes)))
         // Polled every 100 ms beside a running program, WSL's list left out now the program, now the other one, now
         // neither (2026-12-08): what it shows is there, what it omits may be there too.
         out.missing("gpu.others.sampled_max", Status::Unknown,
@@ -331,6 +336,7 @@ class GpuCollector final : public Collector {
     Acc used, util, mem_util, power, temp, clock, throttle, others;
     std::optional<double> base, total, limit;
     std::map<unsigned, std::string> other_names;  // pid -> comm, read when first seen
+    bool target_seen = false;  // in the process list at some sample
   };
   struct Point {
     NodeRef node;
