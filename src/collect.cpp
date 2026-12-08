@@ -815,6 +815,32 @@ void take_profile(Output& out, std::optional<Rep>& sampled, const std::string& w
     if (r.src.kind == "function") out.relations.push_back(std::move(r));
 }
 
+// A GPU program measured with --repeat gets its kernels and copies from the run for hot functions, which is not timed, so
+// CUPTI's cost (2-9% in Stage 0) does not reach the times. Agents told of --deep=cuda did not ask for it (pilot, 0 of 10).
+bool gpu_program(const Rep& r) {
+  std::vector<MetricRow> rows;
+  for (const auto& m : r.out.metrics)
+    rows.push_back({m.metric, m.node.kind, m.node.key, "", m.value, m.error, std::string(to_string(m.status)), m.reason, m.samples});
+  return target_uses_gpu(rows);
+}
+
+bool cuda_probe_available() {
+#ifdef __linux__
+  std::error_code ec;
+  return fs::exists(probe_lib_dir() + "/libwz_cuda.so", ec);
+#else
+  return false;
+#endif
+}
+
+void take_cuda(Output& out, Rep& sampled) {
+  std::erase_if(out.metrics, [](const MetricValue& m) { return m.metric.starts_with("cuda."); });
+  for (auto& m : sampled.out.metrics)
+    if (m.metric.starts_with("cuda.")) out.metrics.push_back(std::move(m));
+  for (auto& n : sampled.out.nodes)
+    if (n.ref.kind == "kernel" || n.ref.kind == "memcpy") out.nodes.push_back(std::move(n));
+}
+
 std::size_t cap_events(std::vector<Event>& ev, std::size_t max) {
   if (ev.size() <= max) return 0;
   const std::size_t stride = (ev.size() + max - 1) / max;
@@ -988,15 +1014,21 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
     }
   std::optional<Rep> sampled;
   std::string why_no_profile = "no repetition for hot functions: the timed ones ended with status " + status;
+  bool auto_cuda = false;
   if (separate && status == "ok" && !g_interrupted) {
     CollectArgs s = a;
     s.only = {"profile"};
     s.deep.clear();
     s.tee = false;
+    auto_cuda = !is_on("cuda", true, a) && cuda_probe_available() && gpu_program(last);
+    if (auto_cuda) s.deep = {"cuda"};
     sampled = run_once(s, b, timeout, int64_t{interval_ms} * 1'000'000, nullptr);
     if (sampled->status != "ok") {
       why_no_profile = "the repetition for hot functions ended with status " + sampled->status;
       notes.push_back(why_no_profile + "; it is not timed");
+      auto_cuda = false;
+    } else if (auto_cuda) {
+      notes.push_back("CUDA kernels and copies are from the repetition for hot functions, which is not timed");
     }
   }
   for (const Rep& r : reps)
@@ -1016,6 +1048,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
 
   Output out = merge(reps);
   if (separate) take_profile(out, sampled, why_no_profile);
+  if (auto_cuda) take_cuda(out, *sampled);
   const std::size_t dropped = cap_events(out.events, b.max_events);
 
   json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", reps.size()},
