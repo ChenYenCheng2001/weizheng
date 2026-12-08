@@ -31,7 +31,8 @@ found = lambda r: r.get('verdict') in ('worse', 'mixed')
 rows = lambda a, k, p=None: [r for r in R if r['arm'] == a and r['kind'] == k and (p is None or r['prog'] == p) and 'error' not in r]
 f = lambda k, n: f'{k}/{n} ({k / n:.1%}; {wilson(k, n)[0]:.0%}-{wilson(k, n)[1]:.0%})' if n else '-'
 
-print('plan sha256 (market.py):', head['plan_sha256'][:16], '| sessions', len(R), '| pairs', len({r['i'] for r in R}),
+ps = head['plan_sha256']  # Windows: market.py; Linux: market.py, linux.py, PLAN-linux.md
+print('plan sha256:', ps[:16] if isinstance(ps, str) else {k: v[:16] for k, v in ps.items()}, '| sessions', len(R), '| pairs', len({r['i'] for r in R}),
       '| hours', round((R[-1]['t'] - head['start']) / 3600, 2))
 print('errors:', collections.Counter((r['arm'], r['error'][:60]) for r in R if 'error' in r) or 'none')
 print('verdict words:', {a: dict(collections.Counter(r.get('verdict') for r in R if r['arm'] == a)) for a in ARMS})

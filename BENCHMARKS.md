@@ -375,7 +375,22 @@ Where wz is worse:
 
 Not settled: the reported wall time of A, against a separate launcher, is 0.82–0.96 of it in wz, 0.87–0.98 in hyperfine, 0.97–1.12 in pyperf and 0.89–0.99 in asv. The clocks include different parts of process start, so this does not say which is right.
 
-Limits: plan, harness and programs are by wz's side; wz dev is a MinGW build, the released one MSVC; one machine, three programs, Windows only; pyperf's default only 69 pairs, because it takes a minute; hyperfine prints no verdict, so its script decides; pyperf's "hidden because not significant" counts as no change. Not run: perf, samply, benchstat, Google Benchmark (Linux only, administrator rights, Go only, or a C++ library). Plan, harness and raw data: [validation/market](validation/market/README.md).
+Limits: plan, harness and programs are by wz's side; wz dev is a MinGW build, the released one MSVC; one machine, three programs, Windows (Linux below); pyperf's default only 69 pairs, because it takes a minute; hyperfine prints no verdict, so its script decides; pyperf's "hidden because not significant" counts as no change. Not run: perf, samply, benchstat, Google Benchmark (Linux only, administrator rights, Go only, or a C++ library). Plan, harness and raw data: [validation/market](validation/market/README.md).
+
+**Linux (2026-12-08).** The same comparison under WSL2 (Ubuntu 24.04) on the same machine, with its own plan fixed before the first run ([PLAN-linux.md](validation/market/PLAN-linux.md); its hash and the harness's are in the first line of the raw data): same programs, pairs, seed and tool versions, without the v0.3.0 arms. 210 pairs, 1.7 hours, no errors, no run dropped. The programs take 17 ms, 69 ms and 60 ms (Python 3.12). wz dev is v0.4.0 with the changes since (not released).
+
+| | Nothing changed, change reported | 20% more work: slower, as planned | 20% more work: slower, wall time only | 10% more work: slower, wall time only | Seconds per comparison |
+|---|---|---|---|---|---|
+| wz dev, `--repeat auto` | 0 of 120 (0%) | 54 of 60 | 53 of 60 | 6 of 30 | 1.7 |
+| hyperfine, default | 32 of 120 (27%) | 60 of 60 | 60 of 60 | 29 of 30 | 6.6 |
+| hyperfine, 10 runs | 15 of 120 (13%) | 60 of 60 | 60 of 60 | 27 of 30 | 1.8 |
+| pyperf, default | 12 of 45 (27%) | 24 of 24 | 24 of 24 | not measured | 31 |
+| pyperf, 10 values | 10 of 120 (8%) | 60 of 60 | 60 of 60 | 28 of 30 | 3.4 |
+| asv, default | 0 of 120 (0%) | 38 of 60 | 38 of 60 | 2 of 30 | 4.7 |
+| one plain timing | 17 of 120 (14%) | 58 of 60 | 58 of 60 | 22 of 30 | 0.1 |
+| mean of three plain timings | 13 of 120 (11%) | 60 of 60 | 60 of 60 | 27 of 30 | 0.4 |
+
+Planned tests (Fisher, Holm over 6): false reports fewer than hyperfine and pyperf (p < 0.001 each), no difference from asv (p = 1); 20% more work found more often than asv (p = 0.004), not different from hyperfine (p = 0.08) or pyperf (p = 0.35). Wall time only (planned here, not corrected): wz finds fewer than hyperfine by default and with 10 runs, and pyperf with 10 values (p = 0.013 each), no difference from pyperf's default (p = 0.18), more than asv (p = 0.003). As on Windows, wz trades small slowdowns for fewer false reports: the 10% pairs were 7–10% slower, below its limit. Raw data: `validation/market/raw-linux.jsonl`.
 
 ## Overhead
 
