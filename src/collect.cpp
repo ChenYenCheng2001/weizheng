@@ -1106,20 +1106,26 @@ std::string render_collect_brief(const json& j) {
     if (first == "run" || first == "stdout" || first == "!" || first == "hot" || first == "kernels" || core || severe)
       s += line + "\n";
   }
-  {  // A program that uses the GPU: its hot functions are the CPU's (often the CUDA driver, waiting), not the GPU's.
-    const json& sm = j["summary"];
-    bool gpu_used = false, cuda_off = false;
-    for (const auto& g : sm["groups"]) gpu_used = gpu_used || (g["group"] == "gpu" && !g.contains("attribution"));
-    for (const auto& o : sm["off"]) cuda_off = cuda_off || o == "cuda";
-    if (gpu_used && cuda_off) s += "? cuda.* not collected: which kernels and copies take the GPU's time -> --deep=cuda\n";
-  }
+  // A program that uses the GPU: its hot functions are the CPU's (often the CUDA driver, waiting), not the GPU's.
+  const json& sm = j["summary"];
+  bool gpu_used = false, cuda_off = false;
+  for (const auto& g : sm["groups"]) gpu_used = gpu_used || (g["group"] == "gpu" && !g.contains("attribution"));
+  for (const auto& o : sm["off"]) cuda_off = cuda_off || o == "cuda";
+  if (gpu_used && cuda_off) s += "? cuda.* not collected: which kernels and copies take the GPU's time -> --deep=cuda\n";
   // An unknown among the numbers shown above (or why there is no hot line) matters; the others are counted.
   int hidden_unknowns = 0;
-  for (const auto& u : j["summary"]["unknown"]) {
+  for (const auto& u : sm["unknown"]) {
     std::string ids;
     for (const char* m : {"time.wall", "time.cpu", "cpu.cores.mean", "memory.rss.peak", "instruction.profile.samples"})
       for (const auto& id : u["metrics"])
         if (id == m || id == std::string(group_of(m)) + ".*") ids += (ids.empty() ? "" : ",") + std::string(m);
+    bool cuda = false;  // why this wz cannot show the GPU's side (e.g. built without CUPTI), for a GPU program
+    for (const auto& id : u["metrics"]) cuda = cuda || id.get<std::string>().rfind("cuda.", 0) == 0;
+    if (ids.empty() && gpu_used && cuda && !sm.contains("gpu_work")) {
+      s += "? cuda.* " + u["status"].get<std::string>() + ": " + u["reason"].get<std::string>() +
+           (u.contains("via") ? " -> " + u["via"].get<std::string>() : "") + "\n";
+      continue;
+    }
     if (ids.empty()) ++hidden_unknowns;
     else s += "? " + ids + " " + u["status"].get<std::string>() + ": " + u["reason"].get<std::string>() + "\n";
   }

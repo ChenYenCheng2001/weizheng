@@ -216,11 +216,14 @@ class GpuCollector final : public Collector {
       unsigned n = 128;
       if (int rc = nv.procs(d, &n, buf); rc == kNvmlSuccess) {
         proc_listed_ = true;
+        // Others count only while the target has a context on this device too: a job on another GPU is not sharing.
+        bool target_here = false;
+        for (unsigned k = 0; k < n; ++k) target_here = target_here || pids.count(buf[k].pid) > 0;
         int others = 0;
         for (unsigned k = 0; k < n; ++k) {
           if (!pids.count(buf[k].pid)) {
 #ifndef _WIN32  // under WDDM every desktop program has a compute context
-            if (comparable_pids_ && buf[k].pid != self_) {
+            if (target_here && buf[k].pid != self_) {
               ++others;
               if (!s.other_names.count(buf[k].pid)) {
                 std::string comm = read_file("/proc/" + std::to_string(buf[k].pid) + "/comm").value_or("");

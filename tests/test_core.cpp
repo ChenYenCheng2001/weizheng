@@ -256,6 +256,17 @@ static void gpu_work_and_others() {
   CHECK(brief.find("-> --deep=cuda") != std::string::npos);
   CHECK(brief.find("other programs") == std::string::npos);
 
+  // A wz built without CUPTI (the Linux release): no pointer to a flag that cannot work, but why and where else.
+  const int64_t noprobe = synthetic_run(db, "noprobe", {{"time.wall", 3.15, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                                        {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                                        {"gpu.memory.used.delta_max", 655 * mib, "ok"}});
+  put(noprobe, "run", "run", "run", "cuda.kernel.time", 0, "unsupported",
+      "probe not built (needs the CUDA toolkit with CUPTI when building wz) [via: nsys]");
+  const std::string bare = render_collect_brief({{"notes", json::array()}, {"run", noprobe}, {"summary", summary_of(noprobe)}});
+  CHECK(bare.find("? cuda.* unsupported: probe not built (needs the CUDA toolkit with CUPTI when building wz) -> nsys\n") !=
+        std::string::npos);
+  CHECK(bare.find("--deep=cuda") == std::string::npos);
+
   const int64_t deep = synthetic_run(db, "deep", {{"time.wall", 3.15, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
                                                   {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
                                                   {"gpu.memory.used.delta_max", 655 * mib, "ok"},
