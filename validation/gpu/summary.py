@@ -111,6 +111,12 @@ if os.path.isdir(d):
         ctx = sum(1 for r in rs if "other programs used the GPU in run" in r["report"])
         print(f"| {arm} | {len(rs)} | {', '.join(f'{k:,.0f}' for k in kcs if k is not None)} | {oth} | {warn} | {ctx} |")
 
+if os.path.isdir(d):
+    rs = [open(p, errors="replace").read() for p in runs(d, "repeat")]
+    print()
+    print(f"`wz run --repeat 3` without --deep=cuda (copy 64 MiB x 10, pinned): kernels line in {sum('kernels ' in r for r in rs)}"
+          f" of {len(rs)}, note on where they come from in {sum('not timed' in r for r in rs)}")
+
 p = os.path.join(out, "overhead.csv")
 if os.path.exists(p):
     t = collections.defaultdict(list)

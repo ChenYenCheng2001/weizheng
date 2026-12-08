@@ -90,6 +90,11 @@ for ((i = 1; i <= R; i++)); do
 done
 echo "others done"
 
+# With --repeat and no flag: kernels and copies from the untimed run for hot functions, in an agent's environment.
+for ((i = 1; i <= R; i++)); do
+  env -i HOME="$HOME" PATH="$PATH" "$WZ" run --db "$db" --repeat 3 -- "$BIN" copy 64 10 pinned >"$d/repeat.$i.txt" 2>&1
+done
+
 : >"$OUT/overhead.csv"
 orders=("none wz deep" "wz deep none" "deep none wz")
 for ((i = 1; i <= R2; i++)); do
