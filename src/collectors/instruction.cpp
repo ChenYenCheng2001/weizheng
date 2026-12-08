@@ -15,6 +15,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 
 #include "collector.hpp"
 
@@ -283,7 +284,14 @@ class ProfileCollector final : public Collector {
     }
     std::map<std::string, ElfInfo> elf;
     std::map<std::pair<std::string, std::string>, uint64_t> funcs;  // (dso, symbol) -> samples
-    uint64_t unresolved = 0;
+    uint64_t unresolved = 0, probe = 0;
+    // wz's own probes are not the program's: libwz_*, and CUPTI where wz's CUDA probe loaded it (100k tiny kernels: 30%
+    // of the samples, on CUPTI's thread).
+    auto base_of = [](const std::string& path) { return std::string_view(path).substr(path.rfind('/') + 1); };
+    std::set<pid_t> cuda_probe;
+    for (const auto& [pid, maps] : maps_)
+      for (const auto& x : maps)
+        if (base_of(x.path).starts_with("libwz_cuda")) cuda_probe.insert(pid);
     for (const auto& [key, n] : counts_) {
       const auto& [pid, ip] = key;
       auto mit = maps_.find(static_cast<pid_t>(pid));
@@ -300,6 +308,11 @@ class ProfileCollector final : public Collector {
       }
       if (m->path[0] != '/') {
         funcs[{m->path, m->path}] += n;
+        continue;
+      }
+      if (const auto b = base_of(m->path);
+          b.starts_with("libwz_") || (b.starts_with("libcupti") && cuda_probe.count(static_cast<pid_t>(pid)))) {
+        probe += n;
         continue;
       }
       auto it = elf.find(m->path);
@@ -319,9 +332,17 @@ class ProfileCollector final : public Collector {
       funcs[{m->path, std::prev(s)->name}] += n;
     }
 
-    const auto total = static_cast<double>(total_);
+    if (probe == total_) {
+      for (auto m : kProfOwn) out.missing(std::string(m), Status::Unknown, "every sample was in wz's own probes");
+      return;
+    }
+    const auto total = static_cast<double>(total_ - probe);
     out.put("instruction.profile.samples", total);
-    if (lost_) out.metrics.back().reason = std::to_string(lost_) + " samples lost (ring buffer overflow)";
+    std::string why;
+    if (lost_) why = std::to_string(lost_) + " samples lost (ring buffer overflow)";
+    if (probe)
+      why += (why.empty() ? "" : "; ") + std::to_string(probe) + " more in wz's own probes (CUPTI for --deep=cuda), left out";
+    out.metrics.back().reason = why;
     out.put("instruction.profile.unresolved_ratio", static_cast<double>(unresolved) / total);
 
     std::vector<std::pair<uint64_t, std::pair<std::string, std::string>>> ranked;

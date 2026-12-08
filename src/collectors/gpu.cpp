@@ -164,6 +164,7 @@ class GpuCollector final : public Collector {
     const bool wsl = std::getenv("WSL_DISTRO_NAME") || release.find("microsoft") != std::string::npos ||
                      release.find("WSL") != std::string::npos;
     comparable_pids_ = (n > 0 && initial_pid_namespace({link, static_cast<std::size_t>(n)})) || wsl;
+    wsl_ = wsl;
     self_ = static_cast<unsigned>(getpid());
 #endif
     devs_.resize(nv.devs.size());
@@ -293,6 +294,11 @@ class GpuCollector final : public Collector {
       if (!comparable_pids_)
         out.missing("gpu.others.sampled_max", Status::Unknown,
                     "NVML's process ids belong to another PID namespace (a container: --pid=host)", node);
+      else if (wsl_ && s.others.n > 0 && s.others.max == 0)
+        // Polled every 100 ms beside a running program, WSL's list left out now the program, now the other one, now
+        // neither (2026-12-08): what it shows is there, what it omits may be there too.
+        out.missing("gpu.others.sampled_max", Status::Unknown,
+                    "none seen, but under WSL NVML leaves GPU programs out of its process list at times", node);
       else emit("gpu.others.sampled_max", s.others, false);
       for (const auto& [pid, comm] : s.other_names) {
         const std::string p = std::to_string(pid);
@@ -335,7 +341,7 @@ class GpuCollector final : public Collector {
   std::vector<Dev> devs_;
   std::vector<Point> series_;
   double proc_max_ = 0;
-  bool proc_matched_ = false, proc_listed_ = false, comparable_pids_ = true;
+  bool proc_matched_ = false, proc_listed_ = false, comparable_pids_ = true, wsl_ = false;
   int proc_err_ = 0;
   unsigned self_ = 0;
 };
