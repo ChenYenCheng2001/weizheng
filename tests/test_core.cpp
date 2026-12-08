@@ -529,8 +529,15 @@ static void collect_errors_and_timeout() {
 
 // A fork copies wz's resident memory into the child, and Linux keeps it in the child's peak RSS across exec: with
 // NVML loaded, `true` peaked at 21.5 MiB. Targets come from a small spawner; 64 MiB held here must not show.
+#if defined(__SANITIZE_ADDRESS__)
+#define WZ_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define WZ_ASAN 1
+#endif
+#endif
 static void rss_peak_is_the_programs() {
-#ifdef __linux__
+#if defined(__linux__) && !defined(WZ_ASAN)  // under ASan the spawner itself holds its shadow memory
   std::vector<char> held(64u << 20);
   for (std::size_t i = 0; i < held.size(); i += 4096) held[i] = 1;  // resident
   Db db(temp_db());
