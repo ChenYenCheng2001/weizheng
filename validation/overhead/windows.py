@@ -2,7 +2,8 @@
 time of its own work (no process start in it); statistic = median over blocks of (arm / plain of the same block), 95% interval by bootstrap
 over blocks (10,000 draws, seed 1). All values are kept in a CSV. Two programs: a Python loop and a native loop, both with little memory.
 
-windows.py OLD_WZ NEW_WZ PYTHON NATIVE_EXE   (NATIVE_EXE: loop.cpp built with g++ -O2 -static). Results: windows-2026-12-02.csv"""
+windows.py OLD_WZ NEW_WZ PYTHON NATIVE_EXE [CSV]   (NATIVE_EXE: loop.cpp built with g++ -O2 -static). Results: windows-2026-12-02.csv
+Runs on Linux too; CSV defaults to windows-new.csv."""
 import csv
 import random
 import re
@@ -11,6 +12,7 @@ import subprocess
 import sys
 
 old, new, py, native = sys.argv[1:5]
+out = sys.argv[5] if len(sys.argv) > 5 else "windows-new.csv"
 loop = "import time\nt=time.perf_counter()\nx=0\nfor i in range(9000000): x+=i*i\nprint('T', time.perf_counter()-t)"
 programs = {"python": [py, "-I", "-c", loop], "native": [native]}
 wz = {"old default": (old, ()), "old cpu,memory": (old, ("--only", "cpu,memory")), "new default": (new, ()), "new cpu,memory": (new, ("--only", "cpu,memory"))}
@@ -25,7 +27,7 @@ for block in range(60):
             if not m:
                 sys.exit(f"no time: {arm} {prog}\n{p.stdout}\n{p.stderr}")
             rows.append((block, prog, arm, float(m.group(1))))
-with open("windows-new.csv", "w", newline="") as f:
+with open(out, "w", newline="") as f:
     csv.writer(f).writerows([("block", "program", "arm", "seconds"), *rows])
 t = {(b, p, a): v for b, p, a, v in rows}
 for prog in programs:
