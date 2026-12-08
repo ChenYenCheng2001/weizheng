@@ -227,7 +227,7 @@ std::vector<Mapping> read_maps(pid_t pid) {
 // ---- deep 'profile' ----
 constexpr std::string_view kProfOwn[] = {"instruction.profile.samples", "instruction.profile.self_ratio",
                                          "instruction.profile.unresolved_ratio"};
-constexpr std::size_t kRingPages = 64;  // per CPU (256 KiB): about 0.9 s of samples with call chains; drained every interval
+constexpr std::size_t kRingPages = 32;  // per CPU (128 KiB), drained every interval: 0.4 s of 1 kHz samples with full chains
 constexpr uint16_t kMaxStack = 32;      // call chain frames per sample: Python's frame is near the top of the C stack
 constexpr const char* kNoSymbol = "?";   // samples inside a mapped file without a covering symbol
 
