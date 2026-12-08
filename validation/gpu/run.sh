@@ -73,6 +73,12 @@ done
 
 d=$OUT/others
 mkdir -p "$d"
+# As agents run it: a cleared environment (no WSL_DISTRO_NAME, no CUDA_HOME).
+wz_deep() {
+  local f=$1; shift
+  { env -i HOME="$HOME" PATH="$PATH" "$WZ" run --db "$db" --deep=cuda -- "$BIN" "$@"; echo "== sql"
+    "$WZ" query --db "$db" --sql "$SQL"; } >"$f" 2>&1
+}
 for ((i = 1; i <= R; i++)); do
   wz_deep "$d/alone.$i.txt" spin 1000 200
   "$BIN" hold 8 >/dev/null 2>&1 &
