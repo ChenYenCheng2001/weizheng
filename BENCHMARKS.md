@@ -319,6 +319,9 @@ Programs with a known answer, checked in CI on every commit. The hosted runners 
 | 100,000 malloc/free | ≥ 100,000 | 100,014 (includes startup) |
 | two functions, 75/25 of the CPU | 0.75 / 0.25 | 0.742–0.757 / 0.241–0.258 |
 | touch 256 MiB | ≥ 256 MiB peak | 259 MiB |
+| `true` while the measuring process holds 64 MiB | about 1 MiB | under 16 MiB (`wz_tests`) |
+
+Before the fix in the development build, a fork carried wz's own memory into the program's peak on Linux: with NVML loaded, `true` peaked at 21.7 MiB and `python3 -c pass` at 21.5 MiB (GNU time: 1.1 and 9.9 MiB; now 1.12 and 10 MiB). Programs above about 22 MiB were not affected. CI has no GPU, so its checks did not see it.
 
 | Windows (`native_fidelity`) | Expected | Recorded |
 |---|---|---|
@@ -343,6 +346,35 @@ At the released 100 Hz, half a second of CPU gives about 50 samples, and a funct
 - "20% more work" made wall time 12–18% longer, because start-up is fixed ("10%": 7–9%). A verdict on a difference that small is often not found, and sometimes found where nothing changed.
 - Seven of the nine false verdicts of `--repeat 5` are in metrics other than time.
 - Single runs, v0.2.0: 38 of 48 (Python, 0.1 s) and 4 of 20 (C++, 0.9 s) unchanged comparisons were called a change. An earlier claim here, 0 of 24 with `--repeat 3`, came from a quiet machine and did not hold.
+
+## GPU programs
+
+CI has no GPU, so these were measured on one: RTX 3060 Ti, driver 610.88, WSL2, CUDA 13.3, Nsight Systems 2026.1.3, the development build (2026-12-08). Script and summary: [validation/gpu](validation/gpu/run.sh).
+
+| Kernels and copies, 5 runs each | Expected | wz `--deep=cuda`, median | nsys, median | Difference |
+|---|---|---|---|---|
+| 2,000 kernels of 10 µs | 2,000 kernels | 21.805 ms | 21.805 ms | +0.001% |
+| 1,000 kernels of 100 µs | 1,000 | 100.887 ms | 100.971 ms | −0.08% |
+| 200 kernels of 1 ms | 200 | 200.225 ms | 200.221 ms | +0.002% |
+| 50 kernels of 10 ms | 50 | 500.020 ms | 500.016 ms | +0.001% |
+| 100,000 tiny kernels | 100,000 | 87.336 ms | 87.308 ms | +0.03% |
+| 64 MiB pinned, 20 each way | 1,342,177,280 B each way | 101.942 ms | 102.290 ms | −0.34% |
+| 1 MiB pageable, 200 each way | 209,715,200 B each way | 16.459 ms | 16.471 ms | −0.08% |
+| 64 MiB pageable, 20 each way | 1,342,177,280 B each way | 278.9 ms | 297.8 ms | −6.3% |
+
+Counts and bytes were exact in every run. Large pageable copies vary from run to run (wz 251–325 ms, nsys 280–303 ms), which covers the 6%.
+
+**Kernels without asking.** `wz run --repeat 3` on a GPU program gave the `kernels` line in 5 of 5 runs, from the run for hot functions, which is not timed. With 100,000 tiny kernels, CUPTI took 30% of the CPU samples of that run; wz now leaves its own probes out of hot functions.
+
+**Another program on the GPU** (200 kernels of 1 ms, while another process fills every SM). WSL's NVML does not list every program: polled every 100 ms beside a running program, it listed both, one of the two, or neither. With the other program running, wz named it in 1 of 5 runs and said unknown in 4; alone, unknown in 5 of 5; it never named a program that was not there. (The build before reported none seen as 0, and named it in 3 of 5.) Native Linux was not measured; on Windows it is not supported, because NVML lists every desktop program there.
+
+| Overhead: the program's own time, main to exit; median of 10 sets of 3 (lowest to highest set) | Without wz | `wz run --repeat 3` | `--deep=cuda` |
+|---|---|---|---|
+| 64 MiB pinned, 10 each way | 304.9 ms | +2.5% (−1.0 to +5.7) | +10.4% (+4.3 to +13.7) |
+| 200 kernels of 1 ms | 398.1 ms | −5.3% (−7.0 to +0.9) | +2.7% (−0.7 to +11.3) |
+| 20,000 tiny kernels | 538.4 ms | −21.9% (−45.4 to +3.2) | +7.6% (−33.6 to +64.2) |
+
+Why the kernels finish sooner under wz is not known: NVML held open by another process (365.9 against 366.0 ms without) or polled every 100 ms as wz does (+0.6%) does not do it. The 20,000 tiny kernels take 300 to 540 ms from run to run without wz, so that row shows nothing. CUPTI costs 3–10%; with `--repeat` it runs only in the untimed run.
 
 ## Against other measurement tools
 
@@ -408,6 +440,8 @@ Wall time of the program under wz, median, against the same program without.
 | Linux, 4 threads of computation | +1.4% |
 | Linux, 512 MiB of memory | +3.2% |
 | Linux, GPU | −0.7% (noise) |
+| Linux (WSL2), native loop, 1 s, a single run; as the timed runs of `--repeat` | +0.59% (+0.43 to +0.74); −0.00% |
+| Linux (WSL2), Python loop, 0.61 s, a single run; as the timed runs of `--repeat` | +1.69% (+0.37 to +2.76); +0.93% (−0.39 to +2.85) |
 
 An earlier version of this table had only one Windows row, "+0.8%", which was measured against wz with time and memory only, not against the program without wz; the README read it as "under 1%". It also said nothing about memory-bound programs.
 
@@ -423,6 +457,6 @@ An earlier version of this table had only one Windows row, "+0.8%", which was me
 | wz, time, memory and hot functions | 4.78 s (4.67–4.87) | 0.36 s (0.32–0.45) | 0.94 s (0.91–1.06) |
 | wz, default | 4.68 s (4.52–4.88) | 0.37 s (0.33–0.40) | 0.96 s (0.93–1.02) |
 
-Hot-function sampling (100 Hz, on by default) is what changes the time: it slows the slow program and speeds up the fast one, so a speedup from one to the other is overstated. Why the fast program gets faster is not known. Without sampling its time falls in two groups, about 0.3 s and about 0.5 s and more, and it differs which of them is the median: in a second set of 8 runs (a development build) the plain timer gave 0.33 s, and wz 0.37 s by default. Sampled, the time is 0.3 to 0.45 s in every set. The slow program was 6–15% slower in every set. One machine (Ryzen 7 5800X); Linux, where the kernel samples, has not been checked this way. Until it is fixed, `wz run --only cpu,memory` does not sample. Reproduce: `python validation/sampler_effect.py WZ`.
+Hot-function sampling (100 Hz, on by default) is what changes the time: it slows the slow program and speeds up the fast one, so a speedup from one to the other is overstated. Why the fast program gets faster is not known. Without sampling its time falls in two groups, about 0.3 s and about 0.5 s and more, and it differs which of them is the median: in a second set of 8 runs (a development build) the plain timer gave 0.33 s, and wz 0.37 s by default. Sampled, the time is 0.3 to 0.45 s in every set. The slow program was 6–15% slower in every set. One machine (Ryzen 7 5800X). On Linux (WSL2, the development build, 12 runs each), where the kernel samples, no setting moved a median by more than 4%: by default +1.9% (`matmul`), +1.0% (loops swapped), +1.1% (`hotspot`); with `--repeat 3` +1.1%, +1.0%, +1.1%. Until it is fixed, `wz run --only cpu,memory` does not sample. Reproduce: `python validation/sampler_effect.py WZ`.
 
 Optional Linux probes cost more: the heap probe +59% on a loop that only calls malloc and free, CUDA tracing +14% on a launch-heavy loop.
