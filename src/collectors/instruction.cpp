@@ -473,7 +473,7 @@ class ProfileCollector final : public Collector {
   // The Python function of a sample: its innermost trampoline frame, if any.
   static const std::string* innermost(const PyMap& m, const std::vector<uint64_t>& chain) {
     for (const uint64_t ip : chain) {
-      if (ip >= PERF_CONTEXT_MAX) continue;  // PERF_CONTEXT_USER and the like
+      if (ip >= static_cast<uint64_t>(PERF_CONTEXT_MAX)) continue;  // PERF_CONTEXT_USER and the like
       auto it = m.by_start.upper_bound(ip);
       if (it == m.by_start.begin()) continue;
       --it;
