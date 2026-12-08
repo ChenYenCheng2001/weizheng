@@ -474,6 +474,32 @@ fs::path result_path(const CollectArgs& a, const std::string& name) {
   return fs::path(std::u8string(a.cwd.begin(), a.cwd.end())) / fs::path(std::u8string(name.begin(), name.end()));
 }
 
+// File times come from a coarse clock (a tick: 1 to 16 ms). A program that writes the same bytes within the tick of the
+// last write leaves time and size as they were, and the file looked left over. Wait until the clock has passed the
+// newest of them; it costs a few ms, untimed, only when a result was written just before.
+void wait_past(const std::vector<std::optional<Stamp>>& stamps) {
+  int64_t newest = 0;
+  for (const auto& s : stamps)
+    if (s) newest = std::max(newest, s->first);
+  if (newest == 0) return;
+#ifdef _WIN32
+  constexpr int64_t kMargin = 20 * 10'000;  // 100 ns units
+  auto now = [] {
+    FILETIME f;
+    GetSystemTimePreciseAsFileTime(&f);
+    return static_cast<int64_t>(static_cast<uint64_t>(f.dwHighDateTime) << 32 | f.dwLowDateTime);
+  };
+#else
+  constexpr int64_t kMargin = 20'000'000;  // ns
+  auto now = [] {
+    timespec t{};
+    clock_gettime(CLOCK_REALTIME, &t);
+    return static_cast<int64_t>(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
+  };
+#endif
+  for (int i = 0; i < 40 && now() <= newest + kMargin; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
 ResultFile read_result(const CollectArgs& a, const std::string& name, const std::optional<Stamp>& before) {
   ResultFile r;
   r.path = name;
@@ -991,6 +1017,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   json rep_info = json::array();
   for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
     const auto before = before_run();
+    wait_past(before);
     reps.push_back(run_once(timed, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
     results.emplace_back();
     for (std::size_t k = 0; k < a.results.size(); ++k) results.back().push_back(read_result(a, a.results[k], before[k]));
