@@ -11,7 +11,9 @@ v=2.0.0
 curl -fsSL "https://github.com/sharkdp/hyperfine/releases/download/v$v/hyperfine-v$v-x86_64-unknown-linux-gnu.tar.gz" -o "$M/hf.tgz"
 tar -xzf "$M/hf.tgz" -C "$M"
 cp "$M/hyperfine-v$v-x86_64-unknown-linux-gnu/hyperfine" "$M/bin/hyperfine"
-curl -fsSL "https://raw.githubusercontent.com/sharkdp/hyperfine/v$v/scripts/welch_ttest.py" -o "$M/hfscripts/welch_ttest.py"
+for f in welch_ttest.py plot_utils.py; do  # welch_ttest imports plot_utils
+  curl -fsSL "https://raw.githubusercontent.com/sharkdp/hyperfine/v$v/scripts/$f" -o "$M/hfscripts/$f"
+done
 # Without python3-venv (Ubuntu's ensurepip), pip comes from its wheel on PyPI, checked against its hash.
 if ! python3 -m venv "$M/venv" 2>/dev/null; then
   rm -rf "$M/venv" && python3 -m venv --without-pip "$M/venv"
