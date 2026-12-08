@@ -259,6 +259,8 @@ class ProfileCollector final : public Collector {
     a.sample_type = PERF_SAMPLE_IP | PERF_SAMPLE_TID | PERF_SAMPLE_CALLCHAIN;
     a.exclude_callchain_kernel = 1;
     a.sample_max_stack = kMaxStack;
+    a.mmap = 1;  // executable mappings as they are made: a program that ends before the first read of /proc/PID/maps
+    a.task = 1;  // forks: a child that does not exec runs in its parent's mappings
     const long ncpu = sysconf(_SC_NPROCESSORS_CONF);
     for (int cpu = 0; cpu < ncpu; ++cpu) {
       const int fd = perf_open(a, ctx.root, cpu);
@@ -313,14 +315,7 @@ class ProfileCollector final : public Collector {
     uint64_t unresolved = 0;
     for (const auto& [key, n] : counts_) {
       const auto& [pid, ip] = key;
-      auto mit = maps_.find(static_cast<pid_t>(pid));
-      if (mit == maps_.end()) {
-        unresolved += n;
-        continue;
-      }
-      const Mapping* m = nullptr;
-      for (const auto& x : mit->second)
-        if (ip >= x.start && ip < x.end) m = &x;
+      const Mapping* m = mapping_of(static_cast<pid_t>(pid), ip);
       if (!m) {
         unresolved += n;
         continue;
@@ -428,6 +423,21 @@ class ProfileCollector final : public Collector {
         if (const std::string* py = python_of(s.pid, chain_)) ++py_counts_[*py];
         else ++counts_[{s.pid, s.ip}];
         ++total_;
+      } else if (h.type == PERF_RECORD_MMAP && h.size > sizeof h + 32) {
+        struct {
+          uint32_t pid, tid;
+          uint64_t addr, len, pgoff;
+        } m{};
+        copy_ring(base, tail + sizeof h, &m, sizeof m);
+        std::string path(h.size - sizeof h - sizeof m, '\0');
+        copy_ring(base, tail + sizeof h + sizeof m, path.data(), path.size());
+        path.resize(std::strlen(path.c_str()));
+        if (path.empty() || path == "//anon") path = "[anon]";
+        kmaps_[static_cast<pid_t>(m.pid)].push_back({m.addr, m.addr + m.len, m.pgoff, std::move(path)});
+      } else if (h.type == PERF_RECORD_FORK && h.size >= sizeof h + 8) {
+        uint32_t f[2];  // pid, ppid
+        copy_ring(base, tail + sizeof h, f, sizeof f);
+        if (f[0] != f[1]) parent_[static_cast<pid_t>(f[0])] = static_cast<pid_t>(f[1]);
       } else if (h.type == PERF_RECORD_LOST && h.size >= sizeof h + 16) {
         uint64_t l[2];
         copy_ring(base, tail + sizeof h, l, sizeof l);
@@ -510,17 +520,18 @@ class ProfileCollector final : public Collector {
       notes.push_back("Python: no sample reached a Python function through the call chain, so the hot functions are the "
                       "interpreter's own (a Python built without frame pointers?)");
     if (!own_maps_) return notes;
-    for (const auto& [pid, maps] : maps_) {  // a sampled Python process that listed no trampolines
-      const auto pm = pymaps_.find(static_cast<uint32_t>(pid));
-      if (pm == pymaps_.end() || pm->second.python || pm->second.samples < 20) continue;
-      for (const auto& m : maps)
-        if (const std::string base = m.path.substr(m.path.rfind('/') + 1);
-            base.starts_with("libpython") || base.starts_with("python")) {
-          notes.push_back("Python older than 3.12 (or not CPython): hot functions are the interpreter's own; wz names "
-                          "Python functions on Linux from CPython 3.12");
-          return notes;
-        }
-    }
+    for (const auto* table : {&maps_, &kmaps_})
+      for (const auto& [pid, maps] : *table) {  // a sampled Python process that listed no trampolines
+        const auto pm = pymaps_.find(static_cast<uint32_t>(pid));
+        if (pm == pymaps_.end() || pm->second.python || pm->second.samples < 20) continue;
+        for (const auto& m : maps)
+          if (const std::string base = m.path.substr(m.path.rfind('/') + 1);
+              base.starts_with("libpython") || base.starts_with("python")) {
+            notes.push_back("Python older than 3.12 (or not CPython): hot functions are the interpreter's own; wz names "
+                            "Python functions on Linux from CPython 3.12");
+            return notes;
+          }
+      }
     return notes;
   }
 
@@ -528,12 +539,31 @@ class ProfileCollector final : public Collector {
     if (!own_maps_) return;
     std::set<uint32_t> pids;
     for (const auto& [pid, m] : pymaps_) pids.insert(pid);
-    for (const auto& [pid, m] : maps_) pids.insert(static_cast<uint32_t>(pid));
+    for (const auto* table : {&maps_, &kmaps_})
+      for (const auto& [pid, m] : *table) pids.insert(static_cast<uint32_t>(pid));
+    for (const auto& [pid, parent] : parent_) pids.insert(static_cast<uint32_t>(pid));  // also those never sampled
     for (const uint32_t pid : pids) {
       struct stat st{};
       const std::string p = map_path(pid);
       if (stat(p.c_str(), &st) == 0 && st.st_uid == getuid() && st.st_mtime >= since_ - 1) unlink(p.c_str());
     }
+  }
+
+  // The mapped file of an address: the kernel's mapping records of the process (the latest wins: a process can exec
+  // more than once), else /proc/PID/maps as last read, else, for a child that has not exec'd, its parent's.
+  const Mapping* mapping_of(pid_t pid, uint64_t ip) const {
+    for (int depth = 0; depth < 64; ++depth) {
+      const Mapping* m = nullptr;
+      for (const auto* table : {&kmaps_, &maps_})
+        if (auto it = table->find(pid); it != table->end() && !m)
+          for (const auto& x : it->second)
+            if (ip >= x.start && ip < x.end) m = &x;
+      if (m) return m;
+      auto p = parent_.find(pid);
+      if (p == parent_.end()) return nullptr;
+      pid = p->second;
+    }
+    return nullptr;
   }
 
   struct Ring {
@@ -544,7 +574,9 @@ class ProfileCollector final : public Collector {
   std::vector<Ring> rings_;
   int err_ = 0;
   std::map<std::pair<uint32_t, uint64_t>, uint64_t> counts_;
-  std::map<pid_t, std::vector<Mapping>> maps_;
+  std::map<pid_t, std::vector<Mapping>> maps_;   // /proc/PID/maps, read every interval
+  std::map<pid_t, std::vector<Mapping>> kmaps_;  // PERF_RECORD_MMAP, in the order the kernel made them
+  std::map<pid_t, pid_t> parent_;                // PERF_RECORD_FORK of new processes
   uint64_t total_ = 0, lost_ = 0;
   std::vector<uint64_t> chain_;
   std::map<uint32_t, PyMap> pymaps_;

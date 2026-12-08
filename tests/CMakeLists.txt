@@ -53,7 +53,7 @@ add_test(NAME mcp_stdio COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/mcp_smoke.sh $<
 add_test(NAME run_smoke COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_smoke.sh $<TARGET_FILE:wz>)
 
 # Validation against workloads with known ground truth (exit 77 = skipped: capability absent).
-foreach(case cpu mem io spawn hot alloc gpu blindspots)
+foreach(case cpu mem io spawn hot hot_short hot_fork alloc gpu blindspots)
   add_test(NAME validation.${case}
            COMMAND bash ${PROJECT_SOURCE_DIR}/validation/fidelity.sh ${case} $<TARGET_FILE:wz> $<TARGET_FILE:wz-bench>)
   set_tests_properties(validation.${case} PROPERTIES LABELS validation SKIP_RETURN_CODE 77 TIMEOUT 120)
