@@ -34,7 +34,7 @@
 |---|---|---|---|
 | Time, CPU time, peak memory, output comparison | ✓ | ✓ | ✓ |
 | Hot functions | ✓ 100 Hz | ✓ 1 kHz | |
-| Hot Python functions (CPython 3.13 and 3.14) | ✓ | | |
+| Hot Python functions | ✓ CPython 3.13, 3.14 | ✓ CPython 3.12 and later, with frame pointers | |
 | Memory and cores over time, page faults, processes, threads, network, I/O | ✓ | ✓ | |
 | NVIDIA GPU memory, utilization, power, energy | ✓ | ✓ | |
 | GPU memory and engine time of the program, any vendor | ✓ | | |
@@ -44,7 +44,9 @@
 
 On Windows, 32-bit programs and programs under about 10 ms of CPU time have no hot functions.
 
-**Python on Windows:** hot functions are the Python functions of the program, read from outside while the sampled thread is stopped, as py-spy does; nothing is loaded into Python. A function's share includes the C code it calls (a regular expression, a NumPy call), not the Python functions it calls. Only CPython 3.13 and 3.14 with the GIL publish where to read; with another Python the hot functions are the interpreter's own and a note says so. Not yet on Linux.
+**Python on Windows:** hot functions are the Python functions of the program, read from outside while the sampled thread is stopped, as py-spy does; nothing is loaded into Python. A function's share includes the C code it calls (a regular expression, a NumPy call), not the Python functions it calls. Only CPython 3.13 and 3.14 with the GIL publish where to read; with another Python the hot functions are the interpreter's own and a note says so.
+
+**Python on Linux:** the program gets `PYTHONPERFSUPPORT=1`, so CPython 3.12 and later call each Python function through a small trampoline and list them in `/tmp/perf-PID.map`, as for `perf`; wz deletes those files after the run. A sample counts for the innermost Python function on its call chain, so the share includes the C code it calls, as on Windows; names have no line number. The call chain needs a Python built with frame pointers (Ubuntu 24.04, Fedora 38 and later); without them, or before 3.12, the hot functions are the interpreter's own and a note says so. The trampolines make Python calls slower, so a single run, which is timed while sampled, is slower too (see [overhead](BENCHMARKS.md#overhead)); with `--repeat`, only the untimed run has them. If `PYTHONPERFSUPPORT` is set already, wz leaves it and its files alone.
 
 ## What the installer changes
 

@@ -615,6 +615,7 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
       for (auto m : c->metrics()) rep.out.missing(std::string(m), Status::Error, e.what());
     }
   }
+  rep.notes.insert(rep.notes.end(), rep.out.notes.begin(), rep.out.notes.end());
 
   // Explicit unknowns: every registered metric ends with a value or a reason.
   std::set<std::string> emitted;
@@ -999,6 +1000,9 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   }
   for (const Rep& r : reps)
     for (const auto& n : r.notes)
+      if (std::find(notes.begin(), notes.end(), n) == notes.end()) notes.push_back(n);
+  if (sampled)  // e.g. why its hot functions are the interpreter's
+    for (const auto& n : sampled->notes)
       if (std::find(notes.begin(), notes.end(), n) == notes.end()) notes.push_back(n);
   const std::string error = last.error;
   const auto exit_code = last.exit_code;
