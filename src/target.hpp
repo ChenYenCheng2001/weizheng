@@ -43,6 +43,10 @@ class Target {
   int err_fd_ = -1;   // child -> parent: exec errno (CLOEXEC, EOF on success)
   int pidfd_ = -1;
   bool reaped_ = false;
+  bool spawned_ = false;  // forked by the spawner, not by wz
 };
+
+// `wz __spawner FD`: the small process that forks targets (see target.cpp).
+int spawner_main(int sock);
 
 }  // namespace wz

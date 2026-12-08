@@ -21,6 +21,9 @@
 #include "ops.hpp"
 #include "stats.hpp"
 #include "schema_sql.hpp"
+#ifdef __linux__
+#include "target.hpp"
+#endif
 
 using namespace wz;
 namespace fs = std::filesystem;
@@ -632,7 +635,13 @@ static void output_digest_and_compare() {
   CHECK(scalar(db, "SELECT count(*) FROM runs") == runs_before);
 }
 
-int main() {
+int main(int argc, char** argv) {
+#ifdef __linux__
+  // collect() forks targets from a spawner, which is this binary executed anew
+  if (argc == 3 && std::string_view(argv[1]) == "__spawner") return wz::spawner_main(std::atoi(argv[2]));
+#endif
+  (void)argc;
+  (void)argv;
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"output_digest_and_compare", output_digest_and_compare},
       {"registry_ownership", registry_ownership},
