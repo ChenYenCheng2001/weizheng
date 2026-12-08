@@ -13,8 +13,11 @@ def recorded(path):
     """wz: values after '== sql' (kind|name|metric|value|status)."""
     r = {}
     text = open(path, errors="replace").read()
+    unknown = set()
     for line in text.partition("== sql")[2].splitlines():
         p = line.strip().strip('"').split("|")
+        if len(p) >= 5 and p[4] == "unknown":
+            unknown.add(p[2])
         if len(p) < 5 or p[4] != "ok" or p[3] == "NULL":
             continue
         kind, name, metric, value = p[0], p[1], p[2], float(p[3])
@@ -29,7 +32,8 @@ def recorded(path):
     return dict(kc=g("cuda.kernel.count"), kns=s2ns(g("cuda.kernel.time")),
                 hc=g("HtoD:cuda.memcpy.count"), hb=g("HtoD:cuda.memcpy.bytes"), hns=s2ns(g("HtoD:cuda.memcpy.time")),
                 dc=g("DtoH:cuda.memcpy.count"), db=g("DtoH:cuda.memcpy.bytes"), dns=s2ns(g("DtoH:cuda.memcpy.time")),
-                others=g("gpu.others.sampled_max"), report=text.partition("== sql")[0])
+                others=g("gpu.others.sampled_max"), others_unknown="gpu.others.sampled_max" in unknown,
+                report=text.partition("== sql")[0])
 
 
 def nsys(path):
@@ -101,15 +105,16 @@ for name in EXPECT:
 d = os.path.join(out, "others")
 if os.path.isdir(d):
     print("\nAnother program on the GPU: what wz says (spin 1 ms × 200)")
-    print("| Run | n | kernels counted | others seen | `!` line naming it | diff names it |")
-    print("|---|---|---|---|---|---|")
+    print("| Run | n | kernels counted | others seen | others unknown | `!` line naming it | diff names it |")
+    print("|---|---|---|---|---|---|---|")
     for arm in ("alone", "load", "after"):
         rs = [recorded(p) for p in runs(d, arm)]
         kcs = sorted({r["kc"] for r in rs}, key=str)
         oth = sum(1 for r in rs if (r["others"] or 0) > 0)
+        unk = sum(1 for r in rs if r["others_unknown"])
         warn = sum(1 for r in rs if "other programs used the GPU during this run" in r["report"])
         ctx = sum(1 for r in rs if "other programs used the GPU in run" in r["report"])
-        print(f"| {arm} | {len(rs)} | {', '.join(f'{k:,.0f}' for k in kcs if k is not None)} | {oth} | {warn} | {ctx} |")
+        print(f"| {arm} | {len(rs)} | {', '.join(f'{k:,.0f}' for k in kcs if k is not None)} | {oth} | {unk} | {warn} | {ctx} |")
 
 if os.path.isdir(d):
     rs = [open(p, errors="replace").read() for p in runs(d, "repeat")]
