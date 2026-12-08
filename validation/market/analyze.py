@@ -3,9 +3,10 @@ import collections, json, math, os, statistics as st, sys
 
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
-L = [json.loads(x) for x in open(os.path.join(HERE, 'raw.jsonl'), encoding='utf-8')]
+L = [json.loads(x) for x in open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'raw.jsonl'), encoding='utf-8')]
 head, R = L[0], L[1:]
 ARMS = ['wz-new', 'wz-030-r3', 'wz-030-r5', 'hf-def', 'hf-10', 'pyperf-def', 'pyperf-10', 'asv-def', 'naive-1', 'naive-3']
+ARMS = [a for a in ARMS if any(r['arm'] == a for r in R)]  # raw-linux.jsonl has no v0.3.0 arms
 PROGS = ['c17', 'c85', 'py']
 
 

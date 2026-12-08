@@ -1,8 +1,8 @@
 """Decided after the run, uncorrected: what wz finds by wall time alone, and whether the extra memory was real."""
-import json, math, os, statistics as st
+import json, math, os, statistics as st, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-R = [json.loads(x) for x in open(os.path.join(HERE, 'raw.jsonl'), encoding='utf-8')][1:]
+R = [json.loads(x) for x in open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'raw.jsonl'), encoding='utf-8')][1:]
 OTHERS = ['hf-def', 'hf-10', 'pyperf-def', 'pyperf-10', 'asv-def', 'naive-1', 'naive-3']
 rows = lambda a, k, p=None: [r for r in R if r['arm'] == a and r['kind'] == k and (p is None or r['prog'] == p)]
 
@@ -16,7 +16,7 @@ def fisher(a, n, b, m):
 
 slower = lambda r: r['classes'].get('time.wall') == 'worse'
 changed = lambda r: r['classes'].get('time.wall') in ('worse', 'better')
-for a in ('wz-new', 'wz-030-r3', 'wz-030-r5'):
+for a in [x for x in ('wz-new', 'wz-030-r3', 'wz-030-r5') if rows(x, 'AA')]:  # Linux: no v0.3.0 arms
     print(f"{a:10} wall only: false {sum(map(changed, rows(a, 'AA')))}/120 | +20% {sum(map(slower, rows(a, 'AB20')))}/60 "
           f"{ {p: sum(map(slower, rows(a, 'AB20', p))) for p in ('c17', 'c85', 'py')} } | +10% {sum(map(slower, rows(a, 'AB10')))}/30")
 
