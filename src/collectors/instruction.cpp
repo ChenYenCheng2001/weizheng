@@ -1,5 +1,8 @@
 // Instruction level: PMU counters (perf_event_open) and, as deep 'profile', task-clock
 // sampling resolved to functions through each mapped ELF file's symbol table.
+// Python 3.12 and later: the program gets PYTHONPERFSUPPORT=1, so CPython calls each Python function through a small
+// trampoline of its own and lists them in /tmp/perf-PID.map (what `perf` uses); the innermost trampoline in a sample's
+// call chain names the Python function. Needs a Python built with frame pointers (Ubuntu 24.04, Fedora 38 and later).
 
 #include <cxxabi.h>
 #include <elf.h>
@@ -13,6 +16,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <set>
@@ -222,13 +227,23 @@ std::vector<Mapping> read_maps(pid_t pid) {
 // ---- deep 'profile' ----
 constexpr std::string_view kProfOwn[] = {"instruction.profile.samples", "instruction.profile.self_ratio",
                                          "instruction.profile.unresolved_ratio"};
-constexpr std::size_t kRingPages = 32;  // per CPU; drained every interval
+constexpr std::size_t kRingPages = 32;  // per CPU (128 KiB), drained every interval: 0.4 s of 1 kHz samples with full chains
+constexpr uint16_t kMaxStack = 32;      // call chain frames per sample: Python's frame is near the top of the C stack
 constexpr const char* kNoSymbol = "?";   // samples inside a mapped file without a covering symbol
 
 class ProfileCollector final : public Collector {
  public:
   std::string_view name() const override { return "profile"; }  // shallow: overhead within noise
   std::span<const std::string_view> metrics() const override { return kProfOwn; }
+
+  void prepare(std::vector<std::string>& env, const Context&) override {
+    for (const auto& e : env)  // the user's own choice stays, and so do the files it writes
+      if (e.starts_with("PYTHONPERFSUPPORT=")) return;
+    set_env(env, "PYTHONPERFSUPPORT", "1");
+    own_maps_ = true;
+    since_ = std::time(nullptr);
+  }
+
   ~ProfileCollector() override {
     for (auto& r : rings_) {
       munmap(r.base, (kRingPages + 1) * page_);
@@ -241,7 +256,11 @@ class ProfileCollector final : public Collector {
   void start(const Context& ctx) override {
     perf_event_attr a = base_attr(PERF_TYPE_SOFTWARE, PERF_COUNT_SW_TASK_CLOCK);
     a.sample_period = 1'000'000;  // ns of task clock -> 1 kHz per running thread
-    a.sample_type = PERF_SAMPLE_IP | PERF_SAMPLE_TID;
+    a.sample_type = PERF_SAMPLE_IP | PERF_SAMPLE_TID | PERF_SAMPLE_CALLCHAIN;
+    a.exclude_callchain_kernel = 1;
+    a.sample_max_stack = kMaxStack;
+    a.mmap = 1;  // executable mappings as they are made: a program that ends before the first read of /proc/PID/maps
+    a.task = 1;  // forks: a child that does not exec runs in its parent's mappings
     const long ncpu = sysconf(_SC_NPROCESSORS_CONF);
     for (int cpu = 0; cpu < ncpu; ++cpu) {
       const int fd = perf_open(a, ctx.root, cpu);
@@ -261,6 +280,12 @@ class ProfileCollector final : public Collector {
   }
 
   void sample(const Context& ctx, int64_t) override {
+    ++round_;
+    if (cwd_.empty() && !ctx.final) {  // where the program runs: Python files under it are shown relative to it
+      char buf[4096];
+      const ssize_t n = readlink(("/proc/" + std::to_string(ctx.root) + "/cwd").c_str(), buf, sizeof buf);
+      if (n > 0) cwd_.assign(buf, static_cast<std::size_t>(n));
+    }
     if (rings_.empty()) return;
     for (auto& r : rings_) drain(r.base);
     if (ctx.final) return;
@@ -272,11 +297,14 @@ class ProfileCollector final : public Collector {
 
   void finish(const Context& ctx, Output& out) override {
     if (rings_.empty()) {
+      remove_maps();
       auto [st, why] = perf_failure(err_);
       for (auto m : kProfOwn) out.missing(std::string(m), st, why);
       return;
     }
+    ++round_;
     for (auto& r : rings_) drain(r.base);
+    remove_maps();
     if (total_ == 0) {
       for (auto m : kProfOwn)
         out.missing(std::string(m), Status::Unknown, "no samples (under 1 ms of user CPU, or sampling unavailable)");
@@ -294,14 +322,7 @@ class ProfileCollector final : public Collector {
         if (base_of(x.path).starts_with("libwz_cuda")) cuda_probe.insert(pid);
     for (const auto& [key, n] : counts_) {
       const auto& [pid, ip] = key;
-      auto mit = maps_.find(static_cast<pid_t>(pid));
-      if (mit == maps_.end()) {
-        unresolved += n;
-        continue;
-      }
-      const Mapping* m = nullptr;
-      for (const auto& x : mit->second)
-        if (ip >= x.start && ip < x.end) m = &x;
+      const Mapping* m = mapping_of(static_cast<pid_t>(pid), ip);
       if (!m) {
         unresolved += n;
         continue;
@@ -331,6 +352,7 @@ class ProfileCollector final : public Collector {
       }
       funcs[{m->path, std::prev(s)->name}] += n;
     }
+    for (const auto& [key, n] : py_counts_) funcs[{"\x1fpython", key}] += n;  // file, qualname
 
     if (probe == total_) {
       for (auto m : kProfOwn) out.missing(std::string(m), Status::Unknown, "every sample was in wz's own probes");
@@ -356,12 +378,29 @@ class ProfileCollector final : public Collector {
         continue;
       }
       const auto& [dso, sym] = k;
-      const std::string base = dso.substr(dso.rfind('/') + 1);
-      const NodeRef f{"function", dso + "!" + sym}, d{"dso", dso};
-      out.node(f, sym == kNoSymbol ? "[" + base + "] (no symbol)" : demangle_sym(sym),
-               nlohmann::json{{"dso", dso}, {"symbol", sym}}.dump());
-      out.node(d, base, nlohmann::json{{"path", dso}}.dump());
-      out.relations.push_back({f, d, "part_of", sym == kNoSymbol ? "address in mapped file, no symbol" : "symbol table of mapped file"});
+      NodeRef f;
+      if (dso == "\x1fpython") {
+        const auto cut = sym.find('\x1f');
+        const std::string file = sym.substr(0, cut), qualname = sym.substr(cut + 1);
+        std::string base = file.substr(file.rfind('/') + 1);
+        if (std::string dir = cwd_; !dir.empty() && file.size() > dir.size() + 1 && file.compare(0, dir.size(), dir) == 0 &&
+                                     file[dir.size()] == '/')
+          base = file.substr(dir.size() + 1);
+        f = {"function", "python:" + file + "!" + qualname};
+        const NodeRef d{"dso", file};
+        out.node(f, qualname + " (" + base + ")",
+                 nlohmann::json{{"dso", file}, {"symbol", qualname}, {"language", "python"}}.dump());
+        out.node(d, base, nlohmann::json{{"path", file}}.dump());
+        out.relations.push_back({f, d, "part_of", "innermost Python trampoline in the sample's call chain"});
+      } else {
+        const std::string base = dso.substr(dso.rfind('/') + 1);
+        f = {"function", dso + "!" + sym};
+        const NodeRef d{"dso", dso};
+        out.node(f, sym == kNoSymbol ? "[" + base + "] (no symbol)" : demangle_sym(sym),
+                 nlohmann::json{{"dso", dso}, {"symbol", sym}}.dump());
+        out.node(d, base, nlohmann::json{{"path", dso}}.dump());
+        out.relations.push_back({f, d, "part_of", sym == kNoSymbol ? "address in mapped file, no symbol" : "symbol table of mapped file"});
+      }
       out.put("instruction.profile.samples", static_cast<double>(n), f);
       out.put("instruction.profile.self_ratio", static_cast<double>(n) / total, f);
     }
@@ -372,6 +411,7 @@ class ProfileCollector final : public Collector {
       out.put("instruction.profile.self_ratio", static_cast<double>(other) / total, f);
     }
     if (ranked.empty()) out.missing("instruction.profile.self_ratio", Status::Unknown, "no sample inside a mapped file");
+    for (const auto& n : python_notes()) out.notes.push_back(n);
   }
 
  private:
@@ -390,14 +430,34 @@ class ProfileCollector final : public Collector {
       perf_event_header h{};
       copy_ring(base, tail, &h, sizeof h);
       if (h.size < sizeof h) break;
-      if (h.type == PERF_RECORD_SAMPLE && h.size >= sizeof h + 16) {
+      if (h.type == PERF_RECORD_SAMPLE && h.size >= sizeof h + 24) {
         struct {
           uint64_t ip;
           uint32_t pid, tid;
+          uint64_t nr;
         } s{};
         copy_ring(base, tail + sizeof h, &s, sizeof s);
-        ++counts_[{s.pid, s.ip}];
+        const uint64_t nr = std::min<uint64_t>(s.nr, (h.size - sizeof h - sizeof s) / 8);
+        chain_.resize(nr);
+        if (nr) copy_ring(base, tail + sizeof h + sizeof s, chain_.data(), nr * 8);
+        if (const std::string* py = python_of(s.pid, chain_)) ++py_counts_[*py];
+        else ++counts_[{s.pid, s.ip}];
         ++total_;
+      } else if (h.type == PERF_RECORD_MMAP && h.size > sizeof h + 32) {
+        struct {
+          uint32_t pid, tid;
+          uint64_t addr, len, pgoff;
+        } m{};
+        copy_ring(base, tail + sizeof h, &m, sizeof m);
+        std::string path(h.size - sizeof h - sizeof m, '\0');
+        copy_ring(base, tail + sizeof h + sizeof m, path.data(), path.size());
+        path.resize(std::strlen(path.c_str()));
+        if (path.empty() || path == "//anon") path = "[anon]";
+        kmaps_[static_cast<pid_t>(m.pid)].push_back({m.addr, m.addr + m.len, m.pgoff, std::move(path)});
+      } else if (h.type == PERF_RECORD_FORK && h.size >= sizeof h + 8) {
+        uint32_t f[2];  // pid, ppid
+        copy_ring(base, tail + sizeof h, f, sizeof f);
+        if (f[0] != f[1]) parent_[static_cast<pid_t>(f[0])] = static_cast<pid_t>(f[1]);
       } else if (h.type == PERF_RECORD_LOST && h.size >= sizeof h + 16) {
         uint64_t l[2];
         copy_ring(base, tail + sizeof h, l, sizeof l);
@@ -408,6 +468,124 @@ class ProfileCollector final : public Collector {
     __atomic_store_n(&meta->data_tail, tail, __ATOMIC_RELEASE);
   }
 
+  // The trampolines of one Python process, from /tmp/perf-PID.map ("ADDR SIZE py::QUALNAME:FILE"), read as it grows.
+  struct PyMap {
+    std::map<uint64_t, std::pair<uint64_t, std::string>> by_start;  // start -> end, "file\x1fqualname"
+    std::streamoff read = 0;
+    bool python = false;  // the file exists: CPython 3.12 or later with trampolines on
+    uint64_t round = ~0ULL;  // the last drain round it was read in: at most once per round
+    uint64_t samples = 0, in_python = 0;
+  };
+  static std::string map_path(uint32_t pid) { return "/tmp/perf-" + std::to_string(pid) + ".map"; }
+
+  void read_map(uint32_t pid, PyMap& m) {
+    std::ifstream in(map_path(pid));
+    if (!in) return;
+    m.python = true;
+    in.seekg(m.read);
+    std::string line;
+    while (std::getline(in, line)) {
+      if (in.eof()) break;  // a line still being written: read it next time
+      m.read = in.tellg();
+      char* end = nullptr;
+      const uint64_t start = std::strtoull(line.c_str(), &end, 16);
+      const uint64_t size = std::strtoull(end, &end, 16);
+      std::string_view name(end);
+      while (!name.empty() && name.front() == ' ') name.remove_prefix(1);
+      if (!name.starts_with("py::") || size == 0) continue;
+      name.remove_prefix(4);
+      const auto colon = name.find(':');
+      if (colon == std::string_view::npos) continue;
+      m.by_start[start] = {start + size, std::string(name.substr(colon + 1)) + '\x1f' + std::string(name.substr(0, colon))};
+    }
+  }
+
+  // The Python function of a sample: its innermost trampoline frame, if any.
+  static const std::string* innermost(const PyMap& m, const std::vector<uint64_t>& chain) {
+    for (const uint64_t ip : chain) {
+      if (ip >= static_cast<uint64_t>(PERF_CONTEXT_MAX)) continue;  // PERF_CONTEXT_USER and the like
+      auto it = m.by_start.upper_bound(ip);
+      if (it == m.by_start.begin()) continue;
+      --it;
+      if (ip < it->second.first) return &it->second.second;
+    }
+    return nullptr;
+  }
+
+  const std::string* python_of(uint32_t pid, const std::vector<uint64_t>& chain) {
+    if (!own_maps_) return nullptr;
+    PyMap& m = pymaps_[pid];
+    ++m.samples;
+    const std::string* f = innermost(m, chain);
+    if (!f && m.round != round_) {  // a function first called since the map was read
+      m.round = round_;
+      read_map(pid, m);
+      f = innermost(m, chain);
+    }
+    if (f) ++m.in_python;
+    return f;
+  }
+
+  std::vector<std::string> python_notes() const {
+    std::vector<std::string> notes;
+    bool python_seen = false;
+    uint64_t samples = 0, in_python = 0;
+    for (const auto& [pid, m] : pymaps_)
+      if (m.python) {
+        python_seen = true;
+        samples += m.samples;
+        in_python += m.in_python;
+      }
+    if (python_seen && in_python == 0 && samples >= 20)
+      notes.push_back("Python: no sample reached a Python function through the call chain, so the hot functions are the "
+                      "interpreter's own (a Python built without frame pointers?)");
+    if (!own_maps_) return notes;
+    for (const auto* table : {&maps_, &kmaps_})
+      for (const auto& [pid, maps] : *table) {  // a sampled Python process that listed no trampolines
+        const auto pm = pymaps_.find(static_cast<uint32_t>(pid));
+        if (pm == pymaps_.end() || pm->second.python || pm->second.samples < 20) continue;
+        for (const auto& m : maps)
+          if (const std::string base = m.path.substr(m.path.rfind('/') + 1);
+              base.starts_with("libpython") || base.starts_with("python")) {
+            notes.push_back("Python older than 3.12 (or not CPython): hot functions are the interpreter's own; wz names "
+                            "Python functions on Linux from CPython 3.12");
+            return notes;
+          }
+      }
+    return notes;
+  }
+
+  void remove_maps() {  // the files PYTHONPERFSUPPORT made, for the processes of this run only
+    if (!own_maps_) return;
+    std::set<uint32_t> pids;
+    for (const auto& [pid, m] : pymaps_) pids.insert(pid);
+    for (const auto* table : {&maps_, &kmaps_})
+      for (const auto& [pid, m] : *table) pids.insert(static_cast<uint32_t>(pid));
+    for (const auto& [pid, parent] : parent_) pids.insert(static_cast<uint32_t>(pid));  // also those never sampled
+    for (const uint32_t pid : pids) {
+      struct stat st{};
+      const std::string p = map_path(pid);
+      if (stat(p.c_str(), &st) == 0 && st.st_uid == getuid() && st.st_mtime >= since_ - 1) unlink(p.c_str());
+    }
+  }
+
+  // The mapped file of an address: the kernel's mapping records of the process (the latest wins: a process can exec
+  // more than once), else /proc/PID/maps as last read, else, for a child that has not exec'd, its parent's.
+  const Mapping* mapping_of(pid_t pid, uint64_t ip) const {
+    for (int depth = 0; depth < 64; ++depth) {
+      const Mapping* m = nullptr;
+      for (const auto* table : {&kmaps_, &maps_})
+        if (auto it = table->find(pid); it != table->end() && !m)
+          for (const auto& x : it->second)
+            if (ip >= x.start && ip < x.end) m = &x;
+      if (m) return m;
+      auto p = parent_.find(pid);
+      if (p == parent_.end()) return nullptr;
+      pid = p->second;
+    }
+    return nullptr;
+  }
+
   struct Ring {
     int fd;
     void* base;
@@ -416,8 +594,17 @@ class ProfileCollector final : public Collector {
   std::vector<Ring> rings_;
   int err_ = 0;
   std::map<std::pair<uint32_t, uint64_t>, uint64_t> counts_;
-  std::map<pid_t, std::vector<Mapping>> maps_;
+  std::map<pid_t, std::vector<Mapping>> maps_;   // /proc/PID/maps, read every interval
+  std::map<pid_t, std::vector<Mapping>> kmaps_;  // PERF_RECORD_MMAP, in the order the kernel made them
+  std::map<pid_t, pid_t> parent_;                // PERF_RECORD_FORK of new processes
   uint64_t total_ = 0, lost_ = 0;
+  std::vector<uint64_t> chain_;
+  std::map<uint32_t, PyMap> pymaps_;
+  std::map<std::string, uint64_t> py_counts_;  // "file\x1fqualname" -> samples
+  bool own_maps_ = false;
+  uint64_t round_ = 0;
+  std::time_t since_ = 0;
+  std::string cwd_;
 };
 
 }  // namespace

@@ -34,7 +34,7 @@
 |---|---|---|---|
 | Time, CPU time, peak memory, output comparison | ✓ | ✓ | ✓ |
 | Hot functions | ✓ 100 Hz | ✓ 1 kHz | |
-| Hot Python functions (CPython 3.13 and 3.14) | ✓ | | |
+| Hot Python functions | ✓ CPython 3.13, 3.14 | ✓ CPython 3.12 and later, with frame pointers | |
 | Memory and cores over time, page faults, processes, threads, network, I/O | ✓ | ✓ | |
 | NVIDIA GPU memory, utilization, power, energy | ✓ | ✓ | |
 | GPU memory and engine time of the program, any vendor | ✓ | | |
@@ -47,7 +47,9 @@ On Windows, 32-bit programs and programs under about 10 ms of CPU time have no h
 
 **GPU programs:** hot functions are where the CPU spends its time, often the CUDA driver waiting for the GPU. With `--repeat`, a program that used the GPU gets a `kernels` line, the three kernels and copies that take the most time, from the run for hot functions, which is not timed (not when `--only` chooses the collectors); a single run says that `--deep=cuda` shows them. It needs libcupti, which it looks for next to the program's CUDA runtime, in the CUDA toolkit and in pip's `nvidia/cuda_cupti`; set `WZ_CUPTI` to its path if it is elsewhere. When another program has a CUDA context on the same GPU while the program has one, a `!` line names it, and a comparison with a run without it says so. Under WSL, NVML leaves programs out of its process list at times, so none seen is reported as unknown there, not as none.
 
-**Python on Windows:** hot functions are the Python functions of the program, read from outside while the sampled thread is stopped, as py-spy does; nothing is loaded into Python. A function's share includes the C code it calls (a regular expression, a NumPy call), not the Python functions it calls. Only CPython 3.13 and 3.14 with the GIL publish where to read; with another Python the hot functions are the interpreter's own and a note says so. Not yet on Linux.
+**Python on Windows:** hot functions are the Python functions of the program, read from outside while the sampled thread is stopped, as py-spy does; nothing is loaded into Python. A function's share includes the C code it calls (a regular expression, a NumPy call), not the Python functions it calls. Only CPython 3.13 and 3.14 with the GIL publish where to read; with another Python the hot functions are the interpreter's own and a note says so.
+
+**Python on Linux:** the program gets `PYTHONPERFSUPPORT=1`, so CPython 3.12 and later call each Python function through a small trampoline and list them in `/tmp/perf-PID.map`, as for `perf`; wz deletes those files after the run. A sample counts for the innermost Python function on its call chain, so the share includes the C code it calls, as on Windows; names have no line number. The call chain needs a Python built with frame pointers (Ubuntu 24.04, Fedora 38 and later); without them, or before 3.12, the hot functions are the interpreter's own and a note says so. The trampolines make Python calls slower, so a single run, which is timed while sampled, is slower too (see [overhead](BENCHMARKS.md#overhead)); with `--repeat`, only the untimed run has them. If `PYTHONPERFSUPPORT` is set already, wz leaves it and its files alone.
 
 ## What the installer changes
 

@@ -1,5 +1,5 @@
-"""Windows: hot functions of a Python program are its Python functions (CPython 3.13 and 3.14), against the time
-the program measures itself. Skipped (77) on another Python.
+"""Hot functions of a Python program are its Python functions, against the time the program measures itself.
+Windows: CPython 3.13 and 3.14. Linux: CPython 3.12 and later, built with frame pointers. Skipped (77) on another Python.
 
 native_python.py WZ"""
 from contextlib import closing
@@ -38,7 +38,11 @@ print(f"{spent['hot'] / total:.4f} {spent['cold'] / total:.4f}")
 
 
 def main():
-    if sys.version_info[:2] not in ((3, 13), (3, 14)) or "free-threading" in sys.version:
+    linux = sys.platform.startswith("linux")
+    if linux and (sys.version_info < (3, 12) or sys.implementation.name != "cpython"):
+        print(f"skip: Python {sys.version.split()[0]}; on Linux wz names Python functions of CPython 3.12 and later")
+        raise SystemExit(77)
+    if not linux and (sys.version_info[:2] not in ((3, 13), (3, 14)) or "free-threading" in sys.version):
         print(f"skip: Python {sys.version.split()[0]}; wz reads Python functions of CPython 3.13 and 3.14")
         raise SystemExit(77)
     wz = str(Path(sys.argv[1]).resolve())
@@ -48,17 +52,21 @@ def main():
         r = Run(wz, db, [sys.executable, str(script), "3"])
         out = subprocess.run([wz, "query", "--db", db, "--json", "last"], text=True, capture_output=True, timeout=60).stdout
         print("samples", r.get("instruction.profile.samples"))
+        if linux and "without frame pointers" in out:
+            print("skip: this Python has no frame pointers, so the call chain does not reach its functions")
+            raise SystemExit(77)
+        hot_name = "hot_py (work.py" + ("" if linux else ":4")  # Linux: CPython's perf map has no line numbers
         with closing(sqlite3.connect(db)) as c:
             hot, cold = (float(x) for x in c.execute(f"SELECT stdout_tail FROM runs WHERE id = {r.id}").fetchone()[0].split())
         print("by its own clock: hot_py", hot, "cold_py", cold)
-        in_range("hot_py by its own clock", r, "instruction.profile.self_ratio", hot - 0.1, hot + 0.1, "function", "hot_py (work.py:4)")
+        in_range("hot_py by its own clock", r, "instruction.profile.self_ratio", hot - 0.1, hot + 0.1, "function", hot_name)
         # cold_py's own clock includes the generator expression it runs, which is a Python function of its own.
         parts = [v for n, v, st, _ in r.rows.get(("instruction.profile.self_ratio", "function"), []) if n.startswith("cold_py") and st == "ok"]
         check("cold_py and its generator by its own clock", len(parts) == 2 and abs(sum(parts) - cold) <= 0.1, f"{parts} want {cold:.3f} +- 0.1")
         check("no interpreter function on top", "_PyEval_EvalFrameDefault" not in out.split('"hot"')[-1][:400], out[:400])
 
         brief = subprocess.run([wz, "run", "--db", db, "--", sys.executable, str(script), "1"], text=True, capture_output=True, timeout=60).stdout
-        check("the hot line names Python functions", "hot_py (work.py:4)" in brief, brief)
+        check("the hot line names Python functions", hot_name in brief, brief)
     if failures:
         raise SystemExit(f"{len(failures)} failed: {failures}")
 
