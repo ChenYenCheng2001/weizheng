@@ -111,6 +111,10 @@ inline constexpr MetricDef kMetrics[] = {
   {"gpu.clock.sm.sampled_mean", "gpu.power.sampled_mean", "MHz", "nvml", "device", Gauge, Mean, None, Sampled},
   {"gpu.throttle.ratio", "gpu.power.sampled_mean", "ratio", "nvml", "device", Gauge, Mean, Lower, Sampled, 1, {},
    "fraction of samples with power/thermal/hw slowdown active (idle excluded)"},
+  {"gpu.others.sampled_max", "gpu.util.sampled_mean", "count", "nvml", "device", Gauge, Max, None, Sampled, 1, {},
+   "Linux and WSL: most processes outside the target with a CUDA context on the device at one sample in which the "
+   "target had one there too; nodes "
+   "'other_process' name them. Programs of the Windows host are not seen from WSL"},
 
   // ---- cuda (deep, CUPTI) ----
   {"cuda.kernel.time", "cuda", "s", "cupti", "run", Counter, Sum, Lower, Counted, 1, {},

@@ -3,6 +3,7 @@
 #include <sys/resource.h>
 #include <sys/types.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -21,6 +22,8 @@ struct SpawnSpec {
 struct ExitInfo {
   std::optional<int> exit_code, term_signal;
   struct rusage ru {};
+  // /proc/self/io of the spawner that reaped it: three reads before wait4, one after (reaping adds the target's I/O)
+  std::optional<std::array<std::string, 4>> reaper_io;
 };
 
 // fork() now; the child waits in its own process group until release() lets it exec.
@@ -43,6 +46,10 @@ class Target {
   int err_fd_ = -1;   // child -> parent: exec errno (CLOEXEC, EOF on success)
   int pidfd_ = -1;
   bool reaped_ = false;
+  bool spawned_ = false;  // forked by the spawner, not by wz
 };
+
+// `wz __spawner FD`: the small process that forks targets (see target.cpp).
+int spawner_main(int sock);
 
 }  // namespace wz

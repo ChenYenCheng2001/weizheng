@@ -16,8 +16,9 @@ set_target_properties(wz_alloc PROPERTIES LINKER_LANGUAGE C)
 target_link_libraries(wz_alloc PRIVATE Threads::Threads)
 install(TARGETS wz_alloc LIBRARY DESTINATION lib/wz)
 
-# CUDA probe: only when CUPTI headers and library are found (CUDA toolkit, or WZ_CUPTI_ROOT/WZ_CUDA_ROOT).
-set(WZ_CUPTI_ROOT "" CACHE PATH "Directory with include/cupti.h and lib/libcupti.so*")
+# CUDA probe: needs the headers of CUPTI and CUDA (a CUDA toolkit, or WZ_CUPTI_ROOT/WZ_CUDA_ROOT, e.g. from the
+# nvidia-cuda-cupti and nvidia-cuda-runtime wheels). It opens libcupti at run time, so it is not linked to one.
+set(WZ_CUPTI_ROOT "" CACHE PATH "Directory with include/cupti.h")
 set(WZ_CUDA_ROOT "" CACHE STRING "Directories (;-list) whose include/ hold cuda.h and crt/host_defines.h")
 set(_cuda_hints $ENV{CUDA_HOME}/include /usr/local/cuda/include)
 foreach(r IN LISTS WZ_CUDA_ROOT)
@@ -27,18 +28,13 @@ find_path(WZ_CUPTI_INCLUDE cupti.h HINTS ${WZ_CUPTI_ROOT}/include $ENV{CUDA_HOME
           /usr/local/cuda/extras/CUPTI/include /usr/local/cuda/include)
 find_path(WZ_CUDA_INCLUDE cuda.h HINTS ${_cuda_hints})
 find_path(WZ_CRT_INCLUDE crt/host_defines.h HINTS ${_cuda_hints})
-find_library(WZ_CUPTI_LIB NAMES cupti libcupti.so.13 libcupti.so.12 libcupti.so.11
-             HINTS ${WZ_CUPTI_ROOT}/lib ${WZ_CUPTI_ROOT}/lib64 $ENV{CUDA_HOME}/extras/CUPTI/lib64
-             /usr/local/cuda/extras/CUPTI/lib64 /usr/local/cuda/lib64)
-if(WZ_CUPTI_INCLUDE AND WZ_CUDA_INCLUDE AND WZ_CRT_INCLUDE AND WZ_CUPTI_LIB)
+if(WZ_CUPTI_INCLUDE AND WZ_CUDA_INCLUDE AND WZ_CRT_INCLUDE)
   add_library(wz_cuda SHARED cuda.cpp)
   target_include_directories(wz_cuda SYSTEM PRIVATE ${WZ_CUPTI_INCLUDE} ${WZ_CUDA_INCLUDE} ${WZ_CRT_INCLUDE})
-  target_link_libraries(wz_cuda PRIVATE ${WZ_CUPTI_LIB})
-  get_filename_component(_cupti_dir ${WZ_CUPTI_LIB} DIRECTORY)
-  set_target_properties(wz_cuda PROPERTIES CXX_VISIBILITY_PRESET hidden BUILD_RPATH ${_cupti_dir}
-                                           INSTALL_RPATH ${_cupti_dir})
+  target_link_libraries(wz_cuda PRIVATE ${CMAKE_DL_LIBS})
+  set_target_properties(wz_cuda PROPERTIES CXX_VISIBILITY_PRESET hidden)
   install(TARGETS wz_cuda LIBRARY DESTINATION lib/wz)
-  message(STATUS "wz: CUDA probe ON (${WZ_CUPTI_LIB})")
+  message(STATUS "wz: CUDA probe ON (${WZ_CUPTI_INCLUDE})")
 else()
-  message(STATUS "wz: CUDA probe OFF (CUPTI not found; set WZ_CUPTI_ROOT/WZ_CUDA_ROOT)")
+  message(STATUS "wz: CUDA probe OFF (CUPTI headers not found; set WZ_CUPTI_ROOT/WZ_CUDA_ROOT)")
 endif()

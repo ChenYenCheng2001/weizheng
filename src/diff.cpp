@@ -63,6 +63,10 @@ json context_diff(const Db& db, int64_t a, int64_t b) {
     return c.value("sampling", std::string(on ? "timed" : "off"));
   };
   if (sampling(ra[2]) != sampling(rb[2])) out.push_back("conditions.sampling differs: one was timed while sampling hot functions");
+  // A baseline taken while another program had the GPU makes any later run look faster (or slower).
+  if (const std::string oa = other_gpu_processes(db, a), ob = other_gpu_processes(db, b); oa.empty() != ob.empty())
+    out.push_back("other programs used the GPU in run " + std::to_string(oa.empty() ? b : a) + " only (" +
+                  (oa.empty() ? ob : oa) + "): the difference can be theirs");
   return out;
 }
 

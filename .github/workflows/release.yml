@@ -25,11 +25,18 @@ jobs:
       - name: Install Ninja
         run: sudo apt-get update -q && sudo apt-get install -yq ninja-build
 
+      - name: CUPTI and CUDA headers, for the CUDA probe (it opens libcupti at run time)
+        run: |
+          python3 -m pip download --no-deps -d wheels nvidia-cuda-cupti-cu12==12.0.146             nvidia-cuda-runtime-cu12==12.0.107 nvidia-cuda-nvcc-cu12==12.0.76
+          for w in wheels/*.whl; do unzip -q -o "$w" -d cuda; done
+
       - name: Build & test
         run: |
-          cmake --preset release
+          c=$PWD/cuda/nvidia
+          cmake --preset release -DWZ_CUPTI_ROOT=$c/cuda_cupti "-DWZ_CUDA_ROOT=$c/cuda_runtime;$c/cuda_nvcc"
           cmake --build --preset release
           ctest --preset release
+          test -f build/release/lib/wz/libwz_cuda.so
 
       - name: Check tag matches project version
         if: startsWith(github.ref, 'refs/tags/v')

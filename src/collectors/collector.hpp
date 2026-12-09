@@ -55,6 +55,9 @@ class Collector {
   virtual ~Collector() = default;
   virtual std::string_view name() const = 0;
   virtual bool deep() const { return false; }
+  // Why turning this deep collector on would observe nothing ("" when it can run): its unknowns then say that
+  // instead of "off (--deep=...)".
+  virtual std::string unavailable(const Context&) const { return {}; }
   // Metrics this collector is responsible for. Unemitted ones become explicit unknowns.
   virtual std::span<const std::string_view> metrics() const = 0;
   virtual void prepare(std::vector<std::string>& /*env*/, const Context&) {}  // before fork

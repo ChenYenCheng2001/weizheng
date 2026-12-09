@@ -81,6 +81,7 @@ jobs:
             "-DWZ_CUDA_ROOT=$c/cuda_runtime;$c/cuda_nvcc"
           cmake --build build/probes
           test -f build/probes/libwz_cuda.so
+          if readelf -d build/probes/libwz_cuda.so | grep -q libcupti; then echo "linked to libcupti"; exit 1; fi
 
   shellcheck:
     runs-on: ubuntu-24.04
