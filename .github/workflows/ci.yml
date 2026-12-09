@@ -87,4 +87,4 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck install.sh scripts/*.sh tests/*.sh validation/*.sh validation/agent/*.sh
+      - run: shellcheck install.sh scripts/*.sh tests/*.sh validation/*.sh validation/agent/*.sh validation/gpu/*.sh validation/market/*.sh

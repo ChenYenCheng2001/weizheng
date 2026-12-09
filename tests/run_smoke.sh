@@ -30,7 +30,7 @@ grep -q '^verdict: ' <<<"$out" || fail "no automatic comparison"
 out=$("$wz" run --repeat auto -- sh -c 'echo auto' 2>&1) || fail "repeat auto"
 grep -qE '^run [0-9]+ ok .* x10( |$)' <<<"$out" || fail "the first automatic run takes 10 repetitions"
 out=$("$wz" run --repeat auto -- sh -c 'echo auto' 2>&1) || fail "repeat auto again"
-grep -qE '^(~|better|worse) +time\.wall .* p=[01]\.[0-9]+ n=' <<<"$out" || fail "p and n of the comparison"
+grep -qE '^(~|better|worse) +time\.wall .* p(=[01]\.[0-9]+|<0\.001) n=' <<<"$out" || fail "p and n of the comparison"
 mkdir -p .git sub/deep
 out=$(cd sub/deep && "$wz" run --compare base -- sh -c 'echo result 42' 2>&1) || fail "run in a subfolder"
 grep -q '^stdout: identical' <<<"$out" || fail "label from another folder"

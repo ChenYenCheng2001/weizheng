@@ -58,7 +58,7 @@ On Windows, 32-bit programs and programs under about 10 ms of CPU time have no h
 | Program | `%LOCALAPPDATA%\weizheng` | `~/.local/bin/wz`, `~/.local/lib/wz`, `~/.local/share/weizheng` |
 | `PATH` | adds the `bin` folder to your user `PATH` | nothing; it tells you if `~/.local/bin` is missing |
 
-Nothing else: the files of your agent are left alone. To uninstall, delete these and the `PATH` entry. The installer checks the archive against its published SHA-256. On Windows, set `WZ_NO_PATH=1` to keep your `PATH` as it is.
+Nothing else: the files of your agent are left alone. To uninstall, delete these and the `PATH` entry. The installer checks the archive against its published SHA-256. Releases after v0.4.0 also carry a signed record of the commit and workflow that built each archive: `gh attestation verify ARCHIVE --repo ChenYenCheng2001/weizheng`. On Windows, set `WZ_NO_PATH=1` to keep your `PATH` as it is.
 
 **Your agent:** `wz --rules` prints [how to use `wz`](agent/wz.md), in ten lines. Let the agent save it in its own instructions, or do it yourself (Claude Code: `~/.claude/rules/wz.md`). Versions up to 0.3.0 wrote that file for you; replace it after an update.
 

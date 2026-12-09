@@ -10,7 +10,7 @@ time         wall 965 ms ±28 ms · cpu 957 ms ±28.9 ms
 hot          94% memcpy · 3% [ntdll.dll] (no symbol) · 2% NtAllocateVirtualMemory
 
 $ wz run --repeat auto -- ./scan   # 修改後
-better  time.wall 961 ms -> 14.2 ms (-98.5%) p=0.000 n=10+10
+better  time.wall 961 ms -> 14.2 ms (-98.5%) p<0.001 n=10+10
 ~       memory.rss.peak 8.98 MiB -> 9.06 MiB (+0.957%) p=0.002 n=10+10
 stdout: identical (63 B, sha256 a8d5449cfc7d)
 ```
@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/ChenYenCheng2001/weizheng/main/inst
 
 20 次平均，v0.4.0，Windows。「沒有 `wz`」是沒有規則、但裝有 hyperfine。計畫在第一次執行前就定好，表中每一項差異在 Holm 校正後都是 p < 0.05（`hotspot` 耗時有一部分靠兩次特別久的試跑），每一次都通過獨立驗收。`matmul` 沒有 `wz` 是 11.0 倍、有是 9.0 倍（p = 0.15）；第 9–12 輪合計，達到 11 倍以上的試跑，沒有 `wz` 是 47 次中 13 次，有是 66 次中 6 次（事後分析，p = 0.012），所以省下的時間可能有一部分是少做了優化。**用下一版重做一次**（[第 18 輪，英文](BENCHMARKS.md)，各 20 次）：context −37% 與 −46%、請求 −38% 與 −39%、`matmul` 耗時 −53%，都成立；`hotspot` 耗時 −17% 不成立，所以這一列不能說可以重現。之後在下一次執行前公開改了規則，耗時改成兩題合併檢定；依新規則，[第 19 輪（英文）](BENCHMARKS.md)（各 20 次，即發布為 v0.4.0 的版本）達標：context −34% 與 −43%、請求 −35% 與 −37%、兩題合併耗時 −40%，每一次都通過。只有兩個小題目、一種模型、一台電腦：[方法與限制（英文）](BENCHMARKS.md)。
 
-- **準：** 每次提交都用已知答案的程式驗證。**v0.4.0 已修正：** 在 Windows 上，由別的程式（venv、`sh -c`、`py`）啟動的 Microsoft Store 版 Python 跑在 `wz` 觀測範圍之外，CPU 時間、記憶體、熱點函式都是啟動器的，而且沒有標 `?`（第 17 輪發現，[詳情（英文）](BENCHMARKS.md)）。現在會找到並計入這類程序，並用一行 note 指名；約 20 ms 內就結束的仍可能漏掉，而且不會提示。
+- **準：** 每次提交都用已知答案的程式驗證；GPU 的部分 CI 沒有 GPU，改在有 GPU 的機器上驗證（[數字](BENCHMARKS.md#measurement-accuracy)）。**v0.4.0 已修正：** 在 Windows 上，由別的程式（venv、`sh -c`、`py`）啟動的 Microsoft Store 版 Python 跑在 `wz` 觀測範圍之外，CPU 時間、記憶體、熱點函式都是啟動器的，而且沒有標 `?`（第 17 輪發現，[詳情（英文）](BENCHMARKS.md)）。現在會找到並計入這類程序，並用一行 note 指名；約 20 ms 內就結束的仍可能漏掉，而且不會提示。
 - **Windows 上的額外負擔**（對照沒有 `wz`，60 組配對）：`--repeat` 的計時執行不取樣，原生迴圈 +0.1% 到 +0.2%、Python 迴圈 +0.2% 到 +2%；單次執行邊計時邊取樣，+1.1% 到 +1.3% 與 +2% 到 +3%。吃記憶體的程式，取樣會讓時間偏差最多 +15% 到 −29%（[詳情](BENCHMARKS.md#overhead)）。`--only cpu,memory` 不取樣。
 - **誠實：** 量不到的標 `?` 並寫明原因，不會當成零；例外是上面提到的短命程序。
 

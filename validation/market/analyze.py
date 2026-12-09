@@ -3,9 +3,10 @@ import collections, json, math, os, statistics as st, sys
 
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
-L = [json.loads(x) for x in open(os.path.join(HERE, 'raw.jsonl'), encoding='utf-8')]
+L = [json.loads(x) for x in open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'raw.jsonl'), encoding='utf-8')]
 head, R = L[0], L[1:]
 ARMS = ['wz-new', 'wz-030-r3', 'wz-030-r5', 'hf-def', 'hf-10', 'pyperf-def', 'pyperf-10', 'asv-def', 'naive-1', 'naive-3']
+ARMS = [a for a in ARMS if any(r['arm'] == a for r in R)]  # raw-linux.jsonl has no v0.3.0 arms
 PROGS = ['c17', 'c85', 'py']
 
 
@@ -30,7 +31,8 @@ found = lambda r: r.get('verdict') in ('worse', 'mixed')
 rows = lambda a, k, p=None: [r for r in R if r['arm'] == a and r['kind'] == k and (p is None or r['prog'] == p) and 'error' not in r]
 f = lambda k, n: f'{k}/{n} ({k / n:.1%}; {wilson(k, n)[0]:.0%}-{wilson(k, n)[1]:.0%})' if n else '-'
 
-print('plan sha256 (market.py):', head['plan_sha256'][:16], '| sessions', len(R), '| pairs', len({r['i'] for r in R}),
+ps = head['plan_sha256']  # Windows: market.py; Linux: market.py, linux.py, PLAN-linux.md
+print('plan sha256:', ps[:16] if isinstance(ps, str) else {k: v[:16] for k, v in ps.items()}, '| sessions', len(R), '| pairs', len({r['i'] for r in R}),
       '| hours', round((R[-1]['t'] - head['start']) / 3600, 2))
 print('errors:', collections.Counter((r['arm'], r['error'][:60]) for r in R if 'error' in r) or 'none')
 print('verdict words:', {a: dict(collections.Counter(r.get('verdict') for r in R if r['arm'] == a)) for a in ARMS})

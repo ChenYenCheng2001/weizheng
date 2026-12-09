@@ -282,7 +282,11 @@ std::string render_change(const json& c) {
   s += b;
   if (c.contains("sigma")) s += " ±" + fmt_value(c["sigma"].get<double>(), unit);
   if (c.contains("p")) {
-    std::snprintf(b, sizeof b, " p=%.3f n=%d+%d", c["p"].get<double>(), c["n"][0].get<int>(), c["n"][1].get<int>());
+    const double p = c["p"].get<double>();  // never "p=0.000": the test gives a probability, not a certainty
+    if (p < 0.001) std::snprintf(b, sizeof b, " p<0.001");
+    else std::snprintf(b, sizeof b, " p=%.3f", p);
+    s += b;
+    std::snprintf(b, sizeof b, " n=%d+%d", c["n"][0].get<int>(), c["n"][1].get<int>());
     s += b;
   }
   return s + "\n";
