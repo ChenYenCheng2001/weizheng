@@ -90,6 +90,21 @@ hot)
   range "hot_b ~25%" instruction.profile.self_ratio 0.12 0.35 function '*hot_b*'
   range "symbolized" instruction.profile.unresolved_ratio 0 0.1
   ;;
+hot_short)  # ends before wz's first read of /proc/PID/maps (every 100 ms): the kernel's mapping records place it
+  collect --deep=profile -- "$bench" hot ms=60
+  st=$(status_of instruction.profile.samples)
+  if [[ $st != ok ]]; then explicit instruction.profile.samples; exit 77; fi
+  range "samples ~1 kHz" instruction.profile.samples 30 120
+  range "hot_a ~75%" instruction.profile.self_ratio 0.5 0.95 function '*hot_a*'
+  range "symbolized" instruction.profile.unresolved_ratio 0 0.1
+  ;;
+hot_fork)  # children that fork without exec and end within 100 ms run in their parent's mappings
+  collect --deep=profile -- "$bench" spawn children=4 ms=60 clock=cpu
+  st=$(status_of instruction.profile.samples)
+  if [[ $st != ok ]]; then explicit instruction.profile.samples; exit 77; fi
+  range "samples of 4 children ~1 kHz" instruction.profile.samples 150 330
+  range "symbolized" instruction.profile.unresolved_ratio 0 0.1
+  ;;
 alloc)
   collect --deep=alloc -- "$bench" alloc n=100000 size=64 leak=10
   st=$(status_of memory.alloc.count)

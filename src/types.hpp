@@ -64,6 +64,7 @@ struct Output {
   std::vector<MetricValue> metrics;
   std::vector<Event> events;
   std::vector<Relation> relations;
+  std::vector<std::string> notes;  // for whoever reads the run, e.g. why hot functions are the interpreter's
 
   void put(std::string metric, double v, NodeRef node = {}, int64_t samples = 1) {
     MetricValue m;
