@@ -323,8 +323,9 @@ class GpuCollector final : public Collector {
     else if (proc_err_) out.missing("gpu.memory.process.sampled_max", status_of(proc_err_), "per-process GPU memory: " + nv.err(proc_err_));
     else
       out.missing("gpu.memory.process.sampled_max", Status::Unknown,
-                  proc_listed_ ? "no target process in NVML process list (no GPU use)"
-                               : "no sample: target ended within the first interval");
+                  !proc_listed_ ? "no sample: target ended within the first interval"
+                  : wsl_        ? "the target was not in NVML's process list: no GPU use, or WSL leaving it out (it does at times)"
+                                : "no target process in NVML process list (no GPU use)");
 #endif
   }
 
