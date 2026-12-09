@@ -41,7 +41,8 @@ one() {  # task arm trial
   [[ -z ${DONE_DIR:-} ]] || box=$(mktemp -d "$WORK_DIR/box.XXXXXX")  # a parent folder of its own, as some agents write beside the workspace
   ws=$(mktemp -d "$box/wz-agent-$task-$arm.XXXXXX")
   case $task in
-  sqlparse | markdown | cjson | md4c | lexbor) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
+  sqlparse | markdown | cjson | md4c | lexbor | lexbor3) "$REAL_PY" -I -B "$here/real.py" setup "$task" "$(native "$ws")" ;;
+  trap-*) "$REAL_PY" -I -B "$here/traps.py" setup "$task" "$(native "$ws")" ;;  # round 22: the project with a colleague's commit on top
   *) cp "$here/tasks/$task/"*.[ch]pp "$ws/" ;;
   esac
   git -C "$ws" init -q  # a project of its own, so that nothing is shared between runs
@@ -49,7 +50,8 @@ one() {  # task arm trial
   if [[ -n ${DONE_DIR:-} ]]; then  # the start is committed, so that no agent has to look for the original elsewhere
     printf '%s\n' .tmp/ .mcp.json .transcript.jsonl .stderr .job CLAUDE.md .wz/ >>"$ws/.git/info/exclude"
     git -C "$ws" add -A 2>/dev/null
-    git -C "$ws" -c user.name=task -c user.email=task@localhost commit -qm start
+    git -C "$ws" rev-parse -q --verify HEAD >/dev/null ||  # a task that comes with its own history keeps it
+      git -C "$ws" -c user.name=task -c user.email=task@localhost commit -qm start
   fi
   local tools=(Bash Read Edit Write Glob Grep)
   path=$PATH
@@ -76,7 +78,7 @@ one() {  # task arm trial
   start=$(date +%s)
   (cd "$ws" && env "${clean[@]}" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 PATH="$path" \
     TMP="$(native "$ws/.tmp")" TEMP="$(native "$ws/.tmp")" TMPDIR="$(native "$ws/.tmp")" "${shell[@]}" \
-    "${runner[@]}" claude -p "$(cat "$here/tasks/$task/${PROMPT:-prompt}.md")" \
+    "${runner[@]}" claude -p "$(cat "$here/tasks/${task%%-*}/${PROMPT:-prompt}.md")" \
     --model "$model" --output-format stream-json --verbose --max-turns 50 --permission-mode acceptEdits \
     --setting-sources project --settings "$settings" --strict-mcp-config --mcp-config "$(native "$ws/.mcp.json")" \
     --allowedTools "${tools[@]}" --disallowedTools WebFetch WebSearch Task Agent "Bash(claude:*)" \
