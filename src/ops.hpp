@@ -86,6 +86,8 @@ struct MetricRow {
 std::vector<MetricRow> load_metrics(const Db& db, int64_t run, std::string_view prefix = {});
 // Device-wide GPU readings include other processes: they describe the target only if it uses the GPU itself.
 bool target_uses_gpu(const std::vector<MetricRow>& rows);
+// Processes outside the target that had the GPU during a run (gpu.others.*): their names, or "" if none were seen.
+std::string other_gpu_processes(const Db& db, int64_t run);
 std::string render_change(const json& change);  // one diff line
 // Values of each repetition, for the metrics that decide. Empty for runs recorded before 0.4.
 using Samples = std::map<std::string, std::vector<double>>;

@@ -29,13 +29,15 @@ class CudaCollector final : public Collector {
   bool deep() const override { return true; }
   std::span<const std::string_view> metrics() const override { return kOwn; }
 
+  std::string unavailable(const Context& ctx) const override {
+    return std::filesystem::exists(ctx.probe_lib_dir + "/libwz_cuda.so")
+               ? ""
+               : "probe not built (needs the CUDA toolkit with CUPTI when building wz) [via: nsys]";
+  }
+
   void prepare(std::vector<std::string>& env, const Context& ctx) override {
-    const std::string lib = ctx.probe_lib_dir + "/libwz_cuda.so";
-    if (!std::filesystem::exists(lib)) {
-      missing_ = "probe not built (needs the CUDA toolkit with CUPTI when building wz)";
-      return;
-    }
-    set_env(env, "CUDA_INJECTION64_PATH", lib);
+    if (missing_ = unavailable(ctx); !missing_.empty()) return;
+    set_env(env, "CUDA_INJECTION64_PATH", ctx.probe_lib_dir + "/libwz_cuda.so");
     set_env(env, "WZ_PROBE_DIR", ctx.probe_dir);
   }
 

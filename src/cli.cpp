@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <charconv>
+#include <initializer_list>
 #include <cstdio>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+#include <vector>
 
 #include "agent_rules.hpp"
 #include "ops.hpp"
@@ -114,7 +117,35 @@ void print(const json& j, bool as_json, std::string (*render)(const json&), std:
   to.flush();
 }
 
+// "unknown option --repat (did you mean --repeat?)": the nearest known option within two edits.
+std::string unknown_option(std::string_view cmd, const std::string& got, std::initializer_list<std::string_view> known) {
+  auto dist = [](std::string_view x, std::string_view y) {
+    std::vector<std::size_t> d(y.size() + 1);
+    for (std::size_t j = 0; j <= y.size(); ++j) d[j] = j;
+    for (std::size_t i = 1; i <= x.size(); ++i) {
+      std::size_t diag = d[0];
+      d[0] = i;
+      for (std::size_t j = 1; j <= y.size(); ++j) {
+        const std::size_t up = d[j];
+        d[j] = std::min({d[j] + 1, d[j - 1] + 1, diag + (x[i - 1] == y[j - 1] ? 0 : 1)});
+        diag = up;
+      }
+    }
+    return d[y.size()];
+  };
+  const std::string name = got.substr(0, got.find('='));
+  std::string_view best;
+  std::size_t best_d = 3;
+  for (std::string_view k : known)
+    if (const std::size_t dd = dist(name, k); dd < best_d) {
+      best_d = dd;
+      best = k;
+    }
+  return std::string(cmd) + ": unknown option " + got + (best.empty() ? "" : " (did you mean " + std::string(best) + "?)");
+}
+
 int collect_cmd(Args& a, bool brief = false) {
+  const std::string_view name = brief ? "run" : "collect";
   CollectArgs c;
   std::string db = Db::default_path(), v;
   bool as_json = false;
@@ -139,10 +170,15 @@ int collect_cmd(Args& a, bool brief = false) {
     else if (a.flag("--deep")) c.deep = {"all"};
     else if (a.flag("--tee")) c.tee = true;
     else if (a.flag("--json")) as_json = true;
-    else throw std::invalid_argument("collect: unknown option " + a.peek());
+    else
+      throw std::invalid_argument(unknown_option(name, a.peek(), {"--db", "--label", "--cwd", "--compare", "--ignore-output",
+                                                                  "--result", "--rtol", "--atol", "--repeat", "--timeout",
+                                                                  "--interval", "--only", "--setup", "--deep", "--tee",
+                                                                  "--json"}));
   }
   c.command.assign(a.v.begin() + static_cast<std::ptrdiff_t>(a.i), a.v.end());
-  if (c.command.empty()) throw std::invalid_argument("collect: missing command (wz collect -- CMD ...)");
+  if (c.command.empty())
+    throw std::invalid_argument(std::string(name) + ": missing command (wz " + std::string(name) + " -- CMD ...)");
   if (brief && c.compare.empty()) c.compare = "same";  // zero configuration: what changed since the last time
   Db d(db);
   const json j = collect(d, c, Budget::cli());

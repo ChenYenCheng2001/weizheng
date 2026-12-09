@@ -15,6 +15,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -106,7 +107,7 @@ constexpr std::string_view kNvml[] = {
     "gpu.memory.process.sampled_max", "gpu.memory.total",       "gpu.util.sampled_mean",
     "gpu.util.sampled_max",           "gpu.mem_util.sampled_mean", "gpu.power.sampled_mean",
     "gpu.power.limit",                "gpu.temp.sampled_max",   "gpu.clock.sm.sampled_mean",
-    "gpu.throttle.ratio"};
+    "gpu.throttle.ratio",             "gpu.others.sampled_max"};
 constexpr std::string_view kWddm[] = {"gpu.process.memory.dedicated.sampled_max", "gpu.process.memory.shared.sampled_max",
                                       "gpu.process.engine.time"};
 constexpr auto kOwn = [] {
@@ -156,7 +157,15 @@ class GpuCollector final : public Collector {
 #ifndef _WIN32
     char link[64];
     const ssize_t n = readlink("/proc/self/ns/pid", link, sizeof link);
-    comparable_pids_ = n > 0 && initial_pid_namespace({link, static_cast<std::size_t>(n)});
+    // WSL runs a distribution in a namespace of its own, and its NVML gives the ids of that namespace (Ubuntu 24.04:
+    // NVML 298 = NSpid 298). Containers inside it are neither.
+    // The kernel says so even where the environment is cleared (env -i, CI): "6.6.87.2-microsoft-standard-WSL2".
+    const std::string release = read_file("/proc/sys/kernel/osrelease").value_or("");
+    const bool wsl = std::getenv("WSL_DISTRO_NAME") || release.find("microsoft") != std::string::npos ||
+                     release.find("WSL") != std::string::npos;
+    comparable_pids_ = (n > 0 && initial_pid_namespace({link, static_cast<std::size_t>(n)})) || wsl;
+    wsl_ = wsl;
+    self_ = static_cast<unsigned>(getpid());
 #endif
     devs_.resize(nv.devs.size());
     for (std::size_t i = 0; i < nv.devs.size(); ++i) {
@@ -204,15 +213,31 @@ class GpuCollector final : public Collector {
         s.throttle.add((reasons & ~kNotThrottled) ? 1.0 : 0.0);
       else s.throttle.err = rc;
       if (!nv.procs) {
-        proc_err_ = kNvmlNotSupported;
+        proc_err_ = s.others.err = kNvmlNotSupported;
         continue;
       }
       NvmlProc buf[128];
       unsigned n = 128;
       if (int rc = nv.procs(d, &n, buf); rc == kNvmlSuccess) {
         proc_listed_ = true;
+        // Others count only while the target has a context on this device too: a job on another GPU is not sharing.
+        bool target_here = false;
+        for (unsigned k = 0; k < n; ++k) target_here = target_here || pids.count(buf[k].pid) > 0;
+        int others = 0;
         for (unsigned k = 0; k < n; ++k) {
-          if (!pids.count(buf[k].pid)) continue;
+          if (!pids.count(buf[k].pid)) {
+#ifndef _WIN32  // under WDDM every desktop program has a compute context
+            if (target_here && buf[k].pid != self_) {
+              ++others;
+              if (!s.other_names.count(buf[k].pid)) {
+                std::string comm = read_file("/proc/" + std::to_string(buf[k].pid) + "/comm").value_or("");
+                if (!comm.empty() && comm.back() == '\n') comm.pop_back();
+                s.other_names[buf[k].pid] = comm;
+              }
+            }
+#endif
+            continue;
+          }
           if (buf[k].used == ULLONG_MAX) {
             proc_err_ = kNvmlNotSupported;  // NVML_VALUE_NOT_AVAILABLE (e.g. WDDM)
             continue;
@@ -220,10 +245,15 @@ class GpuCollector final : public Collector {
           proc_matched_ = true;
           proc_bytes += static_cast<double>(buf[k].used);
         }
-      } else proc_err_ = rc;
+        s.others.add(others);
+        s.target_seen = s.target_seen || target_here;
+      } else proc_err_ = s.others.err = rc;
     }
     if (proc_matched_) proc_max_ = std::max(proc_max_, proc_bytes);
   }
+
+  // A CUDA context took 143 MiB on WSL; other programs moved the device by at most 61 MiB over 16 CPU-only runs.
+  static constexpr double kContextBytes = 100.0 * 1024 * 1024;
 
   void finish(const Context&, Output& out) override {
 #ifndef _WIN32  // on Windows JobObserver records them
@@ -262,6 +292,25 @@ class GpuCollector final : public Collector {
       emit("gpu.temp.sampled_max", s.temp, false);
       emit("gpu.clock.sm.sampled_mean", s.clock, true);
       emit("gpu.throttle.ratio", s.throttle, true);
+#ifdef _WIN32
+      out.missing("gpu.others.sampled_max", Status::Unsupported, "under WDDM, NVML lists every desktop program", node);
+#else
+      if (!comparable_pids_)
+        out.missing("gpu.others.sampled_max", Status::Unknown,
+                    "NVML's process ids belong to another PID namespace (a container: --pid=host)", node);
+      else if (wsl_ && s.others.n > 0 && s.others.max == 0 &&
+               (s.target_seen || (s.base && s.used.n > 0 && s.used.max - *s.base >= kContextBytes)))
+        // Polled every 100 ms beside a running program, WSL's list left out now the program, now the other one, now
+        // neither (2026-12-08): what it shows is there, what it omits may be there too.
+        out.missing("gpu.others.sampled_max", Status::Unknown,
+                    "none seen, but under WSL NVML leaves GPU programs out of its process list at times", node);
+      else emit("gpu.others.sampled_max", s.others, false);
+      for (const auto& [pid, comm] : s.other_names) {
+        const std::string p = std::to_string(pid);
+        out.node({"other_process", "pid:" + p}, (comm.empty() ? std::string("?") : comm) + " (pid " + p + ")",
+                 nlohmann::json{{"pid", pid}, {"device", i}}.dump());
+      }
+#endif
     }
     for (const auto& e : series_) out.sample(e.name, e.t, e.v, e.node);
     if (proc_matched_) out.put("gpu.memory.process.sampled_max", proc_max_);
@@ -274,8 +323,9 @@ class GpuCollector final : public Collector {
     else if (proc_err_) out.missing("gpu.memory.process.sampled_max", status_of(proc_err_), "per-process GPU memory: " + nv.err(proc_err_));
     else
       out.missing("gpu.memory.process.sampled_max", Status::Unknown,
-                  proc_listed_ ? "no target process in NVML process list (no GPU use)"
-                               : "no sample: target ended within the first interval");
+                  !proc_listed_ ? "no sample: target ended within the first interval"
+                  : wsl_        ? "the target was not in NVML's process list: no GPU use, or WSL leaving it out (it does at times)"
+                                : "no target process in NVML process list (no GPU use)");
 #endif
   }
 
@@ -284,8 +334,10 @@ class GpuCollector final : public Collector {
     return rc == kNvmlNotSupported ? Status::Unsupported : rc == kNvmlNoPermission ? Status::Denied : rc ? Status::Error : Status::Unknown;
   }
   struct Dev {
-    Acc used, util, mem_util, power, temp, clock, throttle;
+    Acc used, util, mem_util, power, temp, clock, throttle, others;
     std::optional<double> base, total, limit;
+    std::map<unsigned, std::string> other_names;  // pid -> comm, read when first seen
+    bool target_seen = false;  // in the process list at some sample
   };
   struct Point {
     NodeRef node;
@@ -296,8 +348,9 @@ class GpuCollector final : public Collector {
   std::vector<Dev> devs_;
   std::vector<Point> series_;
   double proc_max_ = 0;
-  bool proc_matched_ = false, proc_listed_ = false, comparable_pids_ = true;
+  bool proc_matched_ = false, proc_listed_ = false, comparable_pids_ = true, wsl_ = false;
   int proc_err_ = 0;
+  unsigned self_ = 0;
 };
 
 }  // namespace

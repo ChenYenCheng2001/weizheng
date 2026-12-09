@@ -21,6 +21,9 @@
 #include "ops.hpp"
 #include "stats.hpp"
 #include "schema_sql.hpp"
+#ifdef __linux__
+#include "target.hpp"
+#endif
 
 using namespace wz;
 namespace fs = std::filesystem;
@@ -222,6 +225,75 @@ static void attribution_and_headline() {
   j = diff(db, d, Budget::cli());  // energy.gpu is worse: listed, but only time, CPU and memory decide
   CHECK(j["verdict"] == "no significant change" && j["listed"] == 1);
   CHECK(render_diff(j).find("worse*") != std::string::npos);
+}
+
+// What the GPU pilot lacked: kernels and copies on the `wz run` lines, the way to them, and other programs on the GPU.
+static void gpu_work_and_others() {
+  Db db(temp_db());
+  const double mib = 1024 * 1024;
+  auto put = [&](int64_t run, const char* kind, const char* key, const char* name, const char* metric, double v,
+                 const char* status = "ok", const char* reason = "") {
+    db.exec(std::string("INSERT OR IGNORE INTO nodes(run_id,kind,key,name) VALUES(") + std::to_string(run) + ",'" + kind +
+            "','" + key + "','" + name + "')");
+    Stmt n = db.prepare("SELECT id FROM nodes WHERE run_id=?1 AND kind=?2 AND key=?3");
+    n.bind(1, run).bind(2, kind).bind(3, key);
+    n.step();
+    if (!metric) return;
+    Stmt s = db.prepare("INSERT INTO metrics(run_id,node_id,metric_id,def_version,value,status,reason) VALUES(?1,?2,?3,1,?4,?5,?6)");
+    s.bind(1, run).bind(2, n.i64(0)).bind(3, metric).bind(5, status).bind(6, reason);
+    if (std::string(status) == "ok") s.bind(4, v);
+    else s.bind(4, std::nullopt);
+    s.run();
+  };
+  auto summary_of = [&](int64_t run) {
+    QueryArgs q;
+    q.run = std::to_string(run);
+    return query(db, q, Budget::cli());
+  };
+  const int64_t plain = synthetic_run(db, "plain", {{"time.wall", 3.15, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                                    {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                                    {"gpu.memory.used.delta_max", 655 * mib, "ok"},
+                                                    {"gpu.others.sampled_max", 0, "ok"}});
+  put(plain, "run", "run", "run", "cuda.kernel.time", 0, "not_collected", "deep collector off (--deep=cuda)");
+  const std::string brief = render_collect_brief({{"notes", json::array()}, {"run", plain}, {"summary", summary_of(plain)}});
+  CHECK(brief.find("-> --deep=cuda") != std::string::npos);
+  CHECK(brief.find("other programs") == std::string::npos);
+
+  // A wz built without CUPTI (the Linux release): no pointer to a flag that cannot work, but why and where else.
+  const int64_t noprobe = synthetic_run(db, "noprobe", {{"time.wall", 3.15, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                                        {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                                        {"gpu.memory.used.delta_max", 655 * mib, "ok"}});
+  put(noprobe, "run", "run", "run", "cuda.kernel.time", 0, "unsupported",
+      "probe not built (needs the CUDA toolkit with CUPTI when building wz) [via: nsys]");
+  const std::string bare = render_collect_brief({{"notes", json::array()}, {"run", noprobe}, {"summary", summary_of(noprobe)}});
+  CHECK(bare.find("? cuda.* unsupported: probe not built (needs the CUDA toolkit with CUPTI when building wz) -> nsys\n") !=
+        std::string::npos);
+  CHECK(bare.find("--deep=cuda") == std::string::npos);
+
+  const int64_t deep = synthetic_run(db, "deep", {{"time.wall", 3.15, "ok"}, {"gpu.memory.total", 8192 * mib, "ok"},
+                                                  {"gpu.memory.used.sampled_max", 1400 * mib, "ok"},
+                                                  {"gpu.memory.used.delta_max", 655 * mib, "ok"},
+                                                  {"gpu.others.sampled_max", 1, "ok"}});
+  put(deep, "kernel", "k1", "step(Grid, float const*, (anonymous namespace)::T*)", "cuda.kernel.time", 2.48);
+  put(deep, "kernel", "k1", "", "cuda.kernel.count", 120);
+  put(deep, "memcpy", "DtoH", "DtoH", "cuda.memcpy.time", 0.0315);
+  put(deep, "memcpy", "DtoH", "", "cuda.memcpy.count", 121);
+  put(deep, "other_process", "pid:298", "gputest (pid 298)", nullptr, 0);
+  const std::string text = render_collect_brief({{"notes", json::array()}, {"run", deep}, {"summary", summary_of(deep)}});
+  CHECK(text.find("kernels      79% step x120 · 1% copy DtoH x121\n") != std::string::npos);
+  CHECK(text.find("--deep=cuda") == std::string::npos);  // it is on
+  CHECK(text.find("! other programs used the GPU during this run (gputest (pid 298))") != std::string::npos);
+
+  DiffArgs d;
+  d.a = "deep";
+  d.b = "plain";
+  const json j = diff(db, d, Budget::cli());
+  bool named = false;
+  for (const auto& c : j["context"])
+    named = named || c.get<std::string>().find("in run " + std::to_string(deep) + " only (gputest (pid 298))") != std::string::npos;
+  CHECK(named);
+  d.a = "plain";
+  CHECK(diff(db, d, Budget::cli())["context"].empty());
 }
 
 static void statistics() {
@@ -455,6 +527,29 @@ static void collect_errors_and_timeout() {
   CHECK(h["wall_s"].get<double>() < 3.0);
 }
 
+// A fork copies wz's resident memory into the child, and Linux keeps it in the child's peak RSS across exec: with
+// NVML loaded, `true` peaked at 21.5 MiB. Targets come from a small spawner; 64 MiB held here must not show.
+#if defined(__SANITIZE_ADDRESS__)
+#define WZ_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define WZ_ASAN 1
+#endif
+#endif
+static void rss_peak_is_the_programs() {
+#if defined(__linux__) && !defined(WZ_ASAN)  // under ASan the spawner itself holds its shadow memory
+  std::vector<char> held(64u << 20);
+  for (std::size_t i = 0; i < held.size(); i += 4096) held[i] = 1;  // resident
+  Db db(temp_db());
+  const json j = run_collect(db, {"true"});
+  const int64_t peak = scalar(db, "SELECT CAST(value AS INTEGER) FROM metrics WHERE run_id=" +
+                                      std::to_string(j["run"].get<int64_t>()) +
+                                      " AND metric_id='memory.rss.peak' AND status='ok'");
+  CHECK(peak > 0 && peak < (16 << 20));
+  CHECK(held[4096] == 1);
+#endif
+}
+
 static void mcp_budget_and_privileges() {
   const std::string p = temp_db();
   std::unique_ptr<Db> db;
@@ -563,16 +658,24 @@ static void output_digest_and_compare() {
   CHECK(scalar(db, "SELECT count(*) FROM runs") == runs_before);
 }
 
-int main() {
+int main(int argc, char** argv) {
+#ifdef __linux__
+  // collect() forks targets from a spawner, which is this binary executed anew
+  if (argc == 3 && std::string_view(argv[1]) == "__spawner") return wz::spawner_main(std::atoi(argv[2]));
+#endif
+  (void)argc;
+  (void)argv;
   const std::pair<const char*, std::function<void()>> tests[] = {
       {"output_digest_and_compare", output_digest_and_compare},
       {"registry_ownership", registry_ownership},
       {"db_migration_and_defs", db_migration_and_defs},
       {"selectors_and_diff", selectors_and_diff},
       {"attribution_and_headline", attribution_and_headline},
+      {"gpu_work_and_others", gpu_work_and_others},
       {"statistics", statistics},
       {"repeat_auto", repeat_auto},
       {"sampling_is_separate", sampling_is_separate},
+      {"rss_peak_is_the_programs", rss_peak_is_the_programs},
       {"gpu_identity", gpu_identity},
       {"result_files", result_files},
       {"sort_names", sort_names},
