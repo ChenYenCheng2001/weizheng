@@ -1,7 +1,7 @@
 // I/O accounting. A zombie's /proc/<pid>/io is not readable, but reaping folds the child's
-// counters (its own plus every descendant it reaped) into the reaper: wz reads /proc/self/io
-// right before and after wait4() and subtracts the cost of one read. Descendants still alive
-// at exit (orphans) are read directly.
+// counters (its own plus every descendant it reaped) into the reaper: the reaper (wz, or the
+// spawner that forked the target) reads /proc/self/io right before and after wait4() and wz
+// subtracts the cost of one read. Descendants still alive at exit (orphans) are read directly.
 
 #include <map>
 

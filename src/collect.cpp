@@ -474,6 +474,32 @@ fs::path result_path(const CollectArgs& a, const std::string& name) {
   return fs::path(std::u8string(a.cwd.begin(), a.cwd.end())) / fs::path(std::u8string(name.begin(), name.end()));
 }
 
+// File times come from a coarse clock (a tick: 1 to 16 ms). A program that writes the same bytes within the tick of the
+// last write leaves time and size as they were, and the file looked left over. Wait until the clock has passed the
+// newest of them; it costs a few ms, untimed, only when a result was written just before.
+void wait_past(const std::vector<std::optional<Stamp>>& stamps) {
+  int64_t newest = 0;
+  for (const auto& s : stamps)
+    if (s) newest = std::max(newest, s->first);
+  if (newest == 0) return;
+#ifdef _WIN32
+  constexpr int64_t kMargin = 20 * 10'000;  // 100 ns units
+  auto now = [] {
+    FILETIME f;
+    GetSystemTimePreciseAsFileTime(&f);
+    return static_cast<int64_t>(static_cast<uint64_t>(f.dwHighDateTime) << 32 | f.dwLowDateTime);
+  };
+#else
+  constexpr int64_t kMargin = 20'000'000;  // ns
+  auto now = [] {
+    timespec t{};
+    clock_gettime(CLOCK_REALTIME, &t);
+    return static_cast<int64_t>(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
+  };
+#endif
+  for (int i = 0; i < 40 && now() <= newest + kMargin; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
 ResultFile read_result(const CollectArgs& a, const std::string& name, const std::optional<Stamp>& before) {
   ResultFile r;
   r.path = name;
@@ -601,6 +627,8 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
   for (int i = 0; i < 3; ++i) ctx.self_io[i] = read_file("/proc/self/io").value_or("");
   const ExitInfo ex = target.reap();
   ctx.self_io[3] = read_file("/proc/self/io").value_or("");
+  if (ex.reaper_io)  // the spawner reaped it, so its I/O went there
+    for (int i = 0; i < 4; ++i) ctx.self_io[i] = (*ex.reaper_io)[static_cast<std::size_t>(i)];
   rep.exit_code = ex.exit_code;
   rep.term_signal = ex.term_signal;
   if (rep.status == "ok" && (ex.term_signal || ex.exit_code.value_or(0) != 0)) rep.status = "failed";
@@ -623,7 +651,9 @@ Rep run_once(const CollectArgs& a, const Budget& b, double timeout_s, int64_t in
     const bool enabled = std::find(on.begin(), on.end(), c.get()) != on.end();
     for (auto m : c->metrics()) {
       if (emitted.count(std::string(m))) continue;
-      if (!enabled)
+      if (const std::string why = enabled || !c->deep() ? "" : c->unavailable(ctx); !why.empty())
+        rep.out.missing(std::string(m), Status::Unsupported, why);
+      else if (!enabled)
         rep.out.missing(std::string(m), Status::NotCollected,
                         c->deep() ? "deep collector off (--deep=" + std::string(c->name()) + ")"
                                   : "collector off (--only)");
@@ -813,6 +843,32 @@ void take_profile(Output& out, std::optional<Rep>& sampled, const std::string& w
     if (r.src.kind == "function") out.relations.push_back(std::move(r));
 }
 
+// A GPU program measured with --repeat gets its kernels and copies from the run for hot functions, which is not timed, so
+// CUPTI's cost (2-9% in Stage 0) does not reach the times. Agents told of --deep=cuda did not ask for it (pilot, 0 of 10).
+bool gpu_program(const Rep& r) {
+  std::vector<MetricRow> rows;
+  for (const auto& m : r.out.metrics)
+    rows.push_back({m.metric, m.node.kind, m.node.key, "", m.value, m.error, std::string(to_string(m.status)), m.reason, m.samples});
+  return target_uses_gpu(rows);
+}
+
+bool cuda_probe_available() {
+#ifdef __linux__
+  std::error_code ec;
+  return fs::exists(probe_lib_dir() + "/libwz_cuda.so", ec);
+#else
+  return false;
+#endif
+}
+
+void take_cuda(Output& out, Rep& sampled) {
+  std::erase_if(out.metrics, [](const MetricValue& m) { return m.metric.starts_with("cuda."); });
+  for (auto& m : sampled.out.metrics)
+    if (m.metric.starts_with("cuda.")) out.metrics.push_back(std::move(m));
+  for (auto& n : sampled.out.nodes)
+    if (n.ref.kind == "kernel" || n.ref.kind == "memcpy") out.nodes.push_back(std::move(n));
+}
+
 std::size_t cap_events(std::vector<Event>& ev, std::size_t max) {
   if (ev.size() <= max) return 0;
   const std::size_t stride = (ev.size() + max - 1) / max;
@@ -961,6 +1017,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
   json rep_info = json::array();
   for (int i = 0; i < repeat && (i == 0 || !g_interrupted); ++i) {
     const auto before = before_run();
+    wait_past(before);
     reps.push_back(run_once(timed, b, timeout, int64_t{interval_ms} * 1'000'000, i == 0 ? &env : nullptr));
     results.emplace_back();
     for (std::size_t k = 0; k < a.results.size(); ++k) results.back().push_back(read_result(a, a.results[k], before[k]));
@@ -986,15 +1043,25 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
     }
   std::optional<Rep> sampled;
   std::string why_no_profile = "no repetition for hot functions: the timed ones ended with status " + status;
+  bool auto_cuda = false;
   if (separate && status == "ok" && !g_interrupted) {
     CollectArgs s = a;
     s.only = {"profile"};
     s.deep.clear();
     s.tee = false;
+    // not when collectors were chosen (--only, --skip cuda) or --deep=cuda already timed it
+    auto_cuda = a.only.empty() && std::find(a.skip.begin(), a.skip.end(), "cuda") == a.skip.end() &&
+                !is_on("cuda", true, a) && cuda_probe_available() && gpu_program(last);
+    if (auto_cuda) s.deep = {"cuda"};
     sampled = run_once(s, b, timeout, int64_t{interval_ms} * 1'000'000, nullptr);
     if (sampled->status != "ok") {
       why_no_profile = "the repetition for hot functions ended with status " + sampled->status;
       notes.push_back(why_no_profile + "; it is not timed");
+      auto_cuda = false;
+    } else if (auto_cuda && std::any_of(sampled->out.metrics.begin(), sampled->out.metrics.end(), [](const MetricValue& m) {
+                 return m.metric == "cuda.kernel.count" && m.status == Status::Ok;
+               })) {
+      notes.push_back("CUDA kernels and copies are from the repetition for hot functions, which is not timed");
     }
   }
   for (const Rep& r : reps)
@@ -1014,6 +1081,7 @@ json collect(Db& db, const CollectArgs& in, const Budget& b) {
 
   Output out = merge(reps);
   if (separate) take_profile(out, sampled, why_no_profile);
+  if (auto_cuda) take_cuda(out, *sampled);
   const std::size_t dropped = cap_events(out.events, b.max_events);
 
   json cond = {{"interval_ms", interval_ms}, {"timeout_s", timeout},     {"repeat", reps.size()},
@@ -1101,15 +1169,29 @@ std::string render_collect_brief(const json& j) {
     w >> first >> second;
     const bool core = first == "time" || first == "cpu" || first == "memory";
     const bool severe = !second.empty() && second.back() == '%' && std::atof(second.c_str()) >= 10;  // e.g. "gpu 25%"
-    if (first == "run" || first == "stdout" || first == "!" || first == "hot" || core || severe) s += line + "\n";
+    if (first == "run" || first == "stdout" || first == "!" || first == "hot" || first == "kernels" || core || severe)
+      s += line + "\n";
   }
+  // A program that uses the GPU: its hot functions are the CPU's (often the CUDA driver, waiting), not the GPU's.
+  const json& sm = j["summary"];
+  bool gpu_used = false, cuda_off = false;
+  for (const auto& g : sm["groups"]) gpu_used = gpu_used || (g["group"] == "gpu" && !g.contains("attribution"));
+  for (const auto& o : sm["off"]) cuda_off = cuda_off || o == "cuda";
+  if (gpu_used && cuda_off) s += "? cuda.* not collected: which kernels and copies take the GPU's time -> --deep=cuda\n";
   // An unknown among the numbers shown above (or why there is no hot line) matters; the others are counted.
   int hidden_unknowns = 0;
-  for (const auto& u : j["summary"]["unknown"]) {
+  for (const auto& u : sm["unknown"]) {
     std::string ids;
     for (const char* m : {"time.wall", "time.cpu", "cpu.cores.mean", "memory.rss.peak", "instruction.profile.samples"})
       for (const auto& id : u["metrics"])
         if (id == m || id == std::string(group_of(m)) + ".*") ids += (ids.empty() ? "" : ",") + std::string(m);
+    bool cuda = false;  // why this wz cannot show the GPU's side (e.g. built without CUPTI), for a GPU program
+    for (const auto& id : u["metrics"]) cuda = cuda || id.get<std::string>().rfind("cuda.", 0) == 0;
+    if (ids.empty() && gpu_used && cuda && !sm.contains("gpu_work")) {
+      s += "? cuda.* " + u["status"].get<std::string>() + ": " + u["reason"].get<std::string>() +
+           (u.contains("via") ? " -> " + u["via"].get<std::string>() : "") + "\n";
+      continue;
+    }
     if (ids.empty()) ++hidden_unknowns;
     else s += "? " + ids + " " + u["status"].get<std::string>() + ": " + u["reason"].get<std::string>() + "\n";
   }
@@ -1139,8 +1221,8 @@ std::string render_collect_brief(const json& j) {
   std::istringstream d(render_diff(df));
   for (std::string line; std::getline(d, line);) {
     if (line.rfind("diff ", 0) == 0) s += line + "\n" + rows;
-    if (line.rfind("verdict:", 0) == 0 || line.rfind("stdout:", 0) == 0 || line.rfind("stderr:", 0) == 0 ||
-        line.rfind("result ", 0) == 0)
+    if (line.rfind("verdict:", 0) == 0 || line.rfind("context:", 0) == 0 || line.rfind("stdout:", 0) == 0 ||
+        line.rfind("stderr:", 0) == 0 || line.rfind("result ", 0) == 0)
       s += line + "\n";
   }
   if (hidden)
