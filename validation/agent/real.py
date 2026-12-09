@@ -23,6 +23,8 @@ TASKS = {
     "cjson": dict(repo="cJSON", fix="3ece4c8", lib=["cJSON.c", "cJSON.h", "cJSON_Utils.c", "cJSON_Utils.h"], lang="c", n=30000),
     "md4c": dict(repo="md4c", fix="f9e5eb2", lib=["src"], lang="c", n=8000),
     "lexbor": dict(repo="lexbor", fix="786d695", lib=["source"], lang="c", n=50000),
+    # round 23: three fixes are needed (Punycode encoding, Punycode decoding, canonical ordering); the task is the parent of the first
+    "lexbor3": dict(repo="lexbor", fix="f3e6cb7", lib=["source"], lang="c", n=20000, reference=["f3e6cb7", "eefba6e", "786d695"]),
 }
 NEED = 4.0
 MD4C = ["src/md4c.c", "src/md4c-html.c", "src/entity.c"]
@@ -56,7 +58,7 @@ def export(task, commit, dest):
         if os.path.lexists(os.path.join(dest, name)):
             os.remove(os.path.join(dest, name))
     shutil.copy(os.path.join(HERE, "tasks", task, "bench." + ("py" if t["lang"] == "py" else "c")), dest)
-    if task == "lexbor":
+    if task.startswith("lexbor"):
         shutil.copy(os.path.join(HERE, "tasks", task, "run-tests.sh"), dest)
     if task == "markdown":  # short extension names need the package's entry points; nothing is installed
         eggs = os.path.join(dest, "Markdown.egg-info")
@@ -113,7 +115,7 @@ def tests(task, root):
             if b.returncode == 0 and run([exe], os.path.join(root, "tests"), timeout=60).returncode == 0:
                 ok.add(f)
         return ok
-    if task == "lexbor":
+    if task.startswith("lexbor"):
         ok, all_o = set(), os.path.join(root, "all.o")
         if run(["gcc", "-O2", "-w", *LEXBOR, "-r", "-o", all_o, *lexbor_files(root)], root, timeout=300).returncode:
             return set()
@@ -203,10 +205,14 @@ def main():
         sys.exit(0 if verdict == "pass" else 1)
     elif what == "verify":
         t = TASKS[task]
-        for label, commit in (("parent", t["fix"] + "^"), ("upstream fix", t["fix"])):
+        for label, commit in (("parent", t["fix"] + "^"), ("upstream fix", t["fix"]), *((("all fixes", None),) if "reference" in t else ())):
             ws = tempfile.mkdtemp(prefix="wz-real-")
             try:
-                export(task, commit, ws)
+                export(task, commit or t["fix"] + "^", ws)
+                for c in t.get("reference", []) if commit is None else []:  # the library changes of each fix, on the parent
+                    src = os.path.join(os.environ["REAL_SRC"], t["repo"])
+                    diff = subprocess.run(["git", "-C", src, "diff", c + "^", c, "--", *t["lib"]], check=True, stdout=subprocess.PIPE).stdout
+                    subprocess.run(["git", "apply", "-"], cwd=ws, input=diff, check=True)
                 print(f"{task} {label}: {judge(task, ws)}")
             finally:
                 shutil.rmtree(ws, ignore_errors=True)
