@@ -32,7 +32,7 @@ class CudaCollector final : public Collector {
   std::string unavailable(const Context& ctx) const override {
     return std::filesystem::exists(ctx.probe_lib_dir + "/libwz_cuda.so")
                ? ""
-               : "probe not built (needs the CUDA toolkit with CUPTI when building wz) [via: nsys]";
+               : "probe not built (needs the CUPTI headers when building wz) [via: nsys]";
   }
 
   void prepare(std::vector<std::string>& env, const Context& ctx) override {

@@ -1,8 +1,13 @@
 // CUPTI injection probe, loaded by the CUDA driver via CUDA_INJECTION64_PATH.
 // Records kernels and memcpys through the Activity API, aggregates them in-process,
 // and writes one text summary per process at exit (plus a bounded timeline).
+// CUPTI is opened at run time, not linked: the one next to the program's CUDA runtime if there is one, so a probe built
+// once runs with CUPTI 12 or 13, from a CUDA toolkit or from pip (PyTorch).
 
 #include <cupti.h>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <link.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -11,6 +16,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -39,7 +45,17 @@ std::vector<std::pair<unsigned long long, unsigned long long>> g_intervals;
 std::vector<Span> g_spans;
 unsigned long long g_dropped = 0, g_cal_cupti = 0;
 long long g_cal_mono = 0;
-std::string g_errors;
+std::string g_errors, g_cupti_path;
+
+struct Cupti {  // the CUPTI functions used, from whichever libcupti was found
+  decltype(&cuptiActivityRegisterCallbacks) register_callbacks = nullptr;
+  decltype(&cuptiActivityEnable) enable = nullptr;
+  decltype(&cuptiActivityGetNextRecord) next_record = nullptr;
+  decltype(&cuptiActivityGetNumDroppedRecords) dropped_records = nullptr;
+  decltype(&cuptiActivityFlushAll) flush_all = nullptr;
+  decltype(&cuptiGetResultString) result_string = nullptr;
+  decltype(&cuptiGetTimestamp) timestamp = nullptr;
+} g_api;
 
 const char* copy_kind(unsigned k) {
   static const char* n[] = {"unknown", "HtoD", "DtoH", "HtoA", "AtoH", "AtoA", "AtoD", "DtoA", "DtoD", "HtoH", "PtoP"};
@@ -48,7 +64,7 @@ const char* copy_kind(unsigned k) {
 
 void note(const char* what, CUptiResult r) {
   const char* s = nullptr;
-  cuptiGetResultString(r, &s);
+  if (g_api.result_string) g_api.result_string(r, &s);
   g_errors += std::string(g_errors.empty() ? "" : "; ") + what + ": " + (s ? s : "?");
 }
 
@@ -67,7 +83,7 @@ void CUPTIAPI on_request(uint8_t** buf, size_t* size, size_t* max_records) {
 void CUPTIAPI on_complete(CUcontext ctx, uint32_t stream, uint8_t* buf, size_t, size_t valid) {
   std::lock_guard<std::mutex> lock(g_mu);
   CUpti_Activity* rec = nullptr;
-  while (cuptiActivityGetNextRecord(buf, valid, &rec) == CUPTI_SUCCESS) {
+  while (g_api.next_record(buf, valid, &rec) == CUPTI_SUCCESS) {
     if (rec->kind == CUPTI_ACTIVITY_KIND_KERNEL || rec->kind == CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL) {
       // Leading fields (start, end, name) are stable across CUpti_ActivityKernelN versions.
       const auto* k = reinterpret_cast<const CUpti_ActivityKernel4*>(rec);
@@ -90,12 +106,12 @@ void CUPTIAPI on_complete(CUcontext ctx, uint32_t stream, uint8_t* buf, size_t, 
     }
   }
   size_t dropped = 0;
-  if (cuptiActivityGetNumDroppedRecords(ctx, stream, &dropped) == CUPTI_SUCCESS) g_dropped += dropped;
+  if (g_api.dropped_records(ctx, stream, &dropped) == CUPTI_SUCCESS) g_dropped += dropped;
   std::free(buf);
 }
 
 void report() {
-  cuptiActivityFlushAll(CUPTI_ACTIVITY_FLAG_FLUSH_FORCED);
+  if (g_api.flush_all) g_api.flush_all(CUPTI_ACTIVITY_FLAG_FLUSH_FORCED);
   const char* dir = std::getenv("WZ_PROBE_DIR");
   if (!dir || !*dir) return;
   std::lock_guard<std::mutex> lock(g_mu);
@@ -115,6 +131,7 @@ void report() {
   FILE* f = std::fopen(path.c_str(), "w");
   if (!f) return;
   std::fprintf(f, "wz-cuda 1\ncalib %llu %lld\n", g_cal_cupti, g_cal_mono);
+  if (!g_cupti_path.empty()) std::fprintf(f, "cupti %s\n", g_cupti_path.c_str());
   for (const auto& [name, s] : g_kernels) std::fprintf(f, "kernel %llu %llu %llu %llu %s\n", s.count, s.ns, s.min, s.max, name.c_str());
   for (unsigned k = 0; k < 11; ++k)
     if (g_copies[k].count)
@@ -127,19 +144,86 @@ void report() {
   std::fclose(f);
 }
 
+void* open_cupti_file(const std::string& path) {
+  void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (h) g_cupti_path = path;
+  return h;
+}
+
+void* open_cupti_in(const std::string& dir) {  // libcupti.so* in dir, the highest version first
+  DIR* d = opendir(dir.c_str());
+  if (!d) return nullptr;
+  std::vector<std::string> names;
+  while (const dirent* e = readdir(d))
+    if (std::string_view(e->d_name).starts_with("libcupti.so")) names.emplace_back(e->d_name);
+  closedir(d);
+  std::sort(names.rbegin(), names.rend());
+  for (const auto& n : names)
+    if (void* h = open_cupti_file(dir + "/" + n)) return h;
+  return nullptr;
+}
+
+int runtime_dirs(dl_phdr_info* info, size_t, void* data) {  // where the program's CUDA runtime was loaded from
+  const std::string_view p = info->dlpi_name ? info->dlpi_name : "";
+  const auto slash = p.rfind('/');
+  if (slash != std::string_view::npos && p.substr(slash + 1).starts_with("libcudart.so"))
+    static_cast<std::vector<std::string>*>(data)->emplace_back(p.substr(0, slash));
+  return 0;
+}
+
+void* open_cupti() {
+  if (const char* f = std::getenv("WZ_CUPTI"); f && *f) return open_cupti_file(f);
+  std::vector<std::string> dirs, runtime;
+  dl_iterate_phdr(runtime_dirs, &runtime);
+  for (const auto& d : runtime)  // toolkit lib64 and extras/CUPTI; pip: nvidia/cuda_runtime/lib -> nvidia/cuda_cupti/lib
+    for (const char* rel : {"", "/../extras/CUPTI/lib64", "/../../cuda_cupti/lib"}) dirs.push_back(d + rel);
+  for (const char* var : {"CUDA_HOME", "CUDA_PATH"})
+    if (const char* v = std::getenv(var); v && *v)
+      for (const char* rel : {"/extras/CUPTI/lib64", "/lib64"}) dirs.push_back(v + std::string(rel));
+  for (const char* d : {"/usr/local/cuda/extras/CUPTI/lib64", "/usr/local/cuda/lib64", "/opt/cuda/extras/CUPTI/lib64",
+                        "/opt/cuda/lib64"})
+    dirs.emplace_back(d);
+  for (const auto& d : dirs)
+    if (void* h = open_cupti_in(d)) return h;
+  for (const char* n : {"libcupti.so", "libcupti.so.13", "libcupti.so.12"})  // LD_LIBRARY_PATH, ld.so.cache
+    if (void* h = open_cupti_file(n)) return h;
+  return nullptr;
+}
+
+template <class F>
+bool load(void* h, F& f, const char* name) {
+  f = reinterpret_cast<F>(dlsym(h, name));
+  return f != nullptr;
+}
+
 }  // namespace
 
 extern "C" __attribute__((visibility("default"))) int InitializeInjection(void) {
+  std::atexit(report);
+  void* h = open_cupti();
+  if (!h) {
+    g_errors = "libcupti not found (CUDA toolkit: extras/CUPTI/lib64; pip: nvidia-cuda-cupti-cu12); set WZ_CUPTI to its path";
+    return 1;
+  }
+  if (!(load(h, g_api.register_callbacks, "cuptiActivityRegisterCallbacks") && load(h, g_api.enable, "cuptiActivityEnable") &&
+        load(h, g_api.next_record, "cuptiActivityGetNextRecord") &&
+        load(h, g_api.dropped_records, "cuptiActivityGetNumDroppedRecords") &&
+        load(h, g_api.flush_all, "cuptiActivityFlushAll") && load(h, g_api.result_string, "cuptiGetResultString") &&
+        load(h, g_api.timestamp, "cuptiGetTimestamp"))) {
+    g_errors = g_cupti_path + " lacks a function the probe needs";
+    g_api = {};
+    return 1;
+  }
   CUptiResult r;
-  if ((r = cuptiActivityRegisterCallbacks(on_request, on_complete)) != CUPTI_SUCCESS) note("register", r);
-  if ((r = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) != CUPTI_SUCCESS) note("enable kernel", r);
-  if ((r = cuptiActivityEnable(CUPTI_ACTIVITY_KIND_MEMCPY)) != CUPTI_SUCCESS) note("enable memcpy", r);
+  if ((r = g_api.register_callbacks(on_request, on_complete)) != CUPTI_SUCCESS) note("register", r);
+  if ((r = g_api.enable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) != CUPTI_SUCCESS) note("enable kernel", r);
+  if ((r = g_api.enable(CUPTI_ACTIVITY_KIND_MEMCPY)) != CUPTI_SUCCESS) note("enable memcpy", r);
   // Calibrate CUPTI's clock against CLOCK_MONOTONIC with the tightest bracket.
   long long best = -1;
   for (int i = 0; i < 8; ++i) {
     const long long a = mono_ns();
     uint64_t ts = 0;
-    cuptiGetTimestamp(&ts);
+    g_api.timestamp(&ts);
     const long long b = mono_ns();
     if (best < 0 || b - a < best) {
       best = b - a;
@@ -147,6 +231,5 @@ extern "C" __attribute__((visibility("default"))) int InitializeInjection(void) 
       g_cal_mono = a + (b - a) / 2;
     }
   }
-  std::atexit(report);
   return 1;
 }
